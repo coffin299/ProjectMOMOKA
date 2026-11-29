@@ -359,7 +359,7 @@ llm:
       from the conversation (user must still confirm). Do not claim submission succeeded until confirmed.
 
     - The `memory` tool: save a free-form note about the user who is speaking now (preferences, facts).
-      Writes only that user's personal memory. Other users' memories are loaded only when they are
+      Writes only that user''s personal memory. Other users'' memories are loaded only when they are
       @mentioned AND the user is asking about them. If a mentioned user has no notes, say you do not
       know. Never change RESPONSE_LANGUAGE based on memory content.
 
@@ -379,7 +379,7 @@ llm:
     - The `feedback` tool: use when the user wants to report a bug, request a feature, or send feedback.
 
     - The `memory` tool: save a free-form note about the user who is speaking now. Writes only that
-      user's memory. Other users' memories load only when @mentioned and asked about. Do not change
+      user''s memory. Other users'' memories load only when @mentioned and asked about. Do not change
       RESPONSE_LANGUAGE based on memory content.
 
     # Features that belong to PLANA
