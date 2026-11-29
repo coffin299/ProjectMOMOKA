@@ -61,6 +61,7 @@ Mention `@PLANA` or `@ARONA` to chat. **In DMs, no mention is required** — pla
 - Image recognition (supported models)
 - Conversation history
 - Web search
+- **Per-user memory** — `/memory add` `/memory list` `/memory clear` and the LLM `memory` tool; only looks up another user when you ask about them with an @mention (SettingsDB `user_memories`)
 - **Agent** — Classifies mode before mention / reply / /chat
 - **Automatic API key rotation** on rate limits / server errors
 
@@ -260,7 +261,7 @@ If TTS / speech settings fail to load, empty in-memory state is not written back
 
 The web dashboard may change only guild-admin namespaces: earthquake, Twitch, Link Fix, speech settings, and the speech dictionary. Dashboard code must use `SettingsDB.save_guild()` or `save_guild_async()` and must never modify another guild's rows.
 
-`logging_channels`, `log_viewer_config`, `fileio_deletion_schedule`, `media_share_entries`, and `response_times` are host-only namespaces and must not be read or written through guild administration pages. Channel-scoped LLM, image-model, and TTS settings are also outside the guild-admin dashboard scope.
+`logging_channels`, `log_viewer_config`, `fileio_deletion_schedule`, `media_share_entries`, `response_times`, and `user_memories` are host-only namespaces and must not be read or written through guild administration pages. Channel-scoped LLM, image-model, and TTS settings are also outside the guild-admin dashboard scope.
 
 #### Authorization matrix (Discord / future dashboard)
 
@@ -343,6 +344,9 @@ llm:
 | `@PLANA` / `@ARONA` `<message>` | Chat via mention |
 | (Plain text in DM) | Chat without mention (history kept) |
 | `/chat <message>` | Chat without mention (no history; no history hint in DMs) |
+| `/memory add <content>` | Append a note to your personal memory |
+| `/memory list` | List personal memory (Components V2 with per-row delete) |
+| `/memory clear` | Clear your personal memory |
 | `/clear_history` | Reset history |
 | `/switch-models` | Per-channel model |
 | `/hotreload_llm_apikeys_and_models` | Reload `configs/llm_config.yaml` and apply API keys / models to both bots without restart (bot operators only: `admin_user_ids` or `support.developer_user_id`) |

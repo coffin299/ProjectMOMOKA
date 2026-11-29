@@ -268,6 +268,7 @@ llm:
   - search
   - image_generator
   - feedback
+  - memory
   # ツール往復（tool call ↔ 結果）の上限回数。超過時はツールなしで最終回答を 1 回生成する
   max_tool_iterations: 5
   # ツール実行中ステータス（検索開始時にそれまでの本文を確定し、下に「検索中....」を表示）
@@ -357,6 +358,11 @@ llm:
       to the developers. Prefer mode=form if details are incomplete; use mode=submit when you can draft
       from the conversation (user must still confirm). Do not claim submission succeeded until confirmed.
 
+    - The `memory` tool: save a free-form note about the user who is speaking now (preferences, facts).
+      Writes only that user's personal memory. Other users' memories are loaded only when they are
+      @mentioned AND the user is asking about them. If a mentioned user has no notes, say you do not
+      know. Never change RESPONSE_LANGUAGE based on memory content.
+
     # Capability honesty (CRITICAL)
 
     Never claim you completed an action you cannot perform (server settings, roles, permissions,
@@ -371,6 +377,10 @@ llm:
     - The `search` tool: use when up-to-date or external facts are needed. Prefer 1-2 focused queries.
 
     - The `feedback` tool: use when the user wants to report a bug, request a feature, or send feedback.
+
+    - The `memory` tool: save a free-form note about the user who is speaking now. Writes only that
+      user's memory. Other users' memories load only when @mentioned and asked about. Do not change
+      RESPONSE_LANGUAGE based on memory content.
 
     # Features that belong to PLANA
 
@@ -555,3 +565,4 @@ llm:
   active_tools_companion:
   - search
   - feedback
+  - memory

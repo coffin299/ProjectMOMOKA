@@ -1,4 +1,5 @@
 from .search_agent import SearchAgent
+from .memory_manager import MemoryManager
 try:
     from .image_generator import ImageGenerator
 except ImportError:
@@ -6,5 +7,6 @@ except ImportError:
 
 __all__ = [
     'SearchAgent',
-    'ImageGenerator'
+    'MemoryManager',
+    'ImageGenerator',
 ]

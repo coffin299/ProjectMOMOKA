@@ -42,13 +42,15 @@ from MOMOKA.llm.error.errors import (
 )
 from MOMOKA.llm.plugins import (
     SearchAgent,
-    ImageGenerator
+    ImageGenerator,
+    MemoryManager,
 )
 from MOMOKA.llm.plugins.feedback_tool import FeedbackTool
 from MOMOKA.llm.concurrency import chat_limiter
 from MOMOKA.llm.llm_views import ThreadCreationView
 from MOMOKA.llm.message_utils import split_message_smartly
 from MOMOKA.llm.utils.waiting_view import WaitingLayoutView
+from MOMOKA.llm.memory_views import MemoryListLayoutView
 from MOMOKA.llm.utils.language import response_matches_lang
 from MOMOKA.llm.utils.tool_status import format_tool_status
 from MOMOKA.llm.router.mode_runner import (
@@ -96,6 +98,17 @@ _TRANSIENT_LLM_NETWORK_ERRORS: tuple = (
 _LLM_STREAM_ATTEMPT_RETRIES = 2
 # 一時的ネットワークエラー後の待機秒数
 _LLM_TRANSIENT_RETRY_SLEEP_SEC = 1.0
+
+# Discord メンション <@id> / <@!id> 抽出用
+_USER_MENTION_RE = re.compile(r"<@!?(\d+)>")
+# 他ユーザーメモリ参照を許可する「その人について尋ねている」合図
+_MEMORY_ABOUT_RE = re.compile(
+    r"(知ってる|しってる|誰|どんな人|について|覚えて|何歳|好き|"
+    r"この人|あの人|彼|彼女|"
+    r"\bknow(?:s|ing)?\b|\bwho\b|\babout\b|\bremember\b|"
+    r"\bwhat(?:'s| is| are)?\b)",
+    re.IGNORECASE,
+)
 
 # Constants
 SUPPORTED_IMAGE_EXTENSIONS = ('.png', '.jpeg', '.jpg', '.gif', '.webp')
@@ -438,12 +451,13 @@ class LLMCog(commands.Cog, name="llm"):
         self._active_llm_guild_counts: Dict[int, int] = {}
         # シャットダウン通知済みならストリーム編集を止めるためのフラグ
         self._shutting_down = False
-        # プラグインの初期化（BioManager/MemoryManagerは削除済み）
+        # プラグインの初期化（MemoryManager はユーザー別メモリ）
         (
             self.search_agent,
             self.image_generator,
             self.tips_manager,
             self.feedback_tool,
+            self.memory_manager,
         ) = self._initialize_plugins()
         # 旧 command_manager / debate は廃止（router command モードへ移管）
         self.command_manager = None
@@ -679,6 +693,7 @@ class LLMCog(commands.Cog, name="llm"):
         Optional[ImageGenerator],
         Optional[TipsManager],
         Optional[FeedbackTool],
+        Optional[MemoryManager],
     ]:
         """プラグインの初期化と返却。"""
         plugins = {
@@ -686,6 +701,7 @@ class LLMCog(commands.Cog, name="llm"):
             "ImageGenerator": None,
             "TipsManager": None,
             "FeedbackTool": None,
+            "MemoryManager": None,
         }
 
         # TipsManagerの初期化（support / docs は bot.config から）
@@ -693,6 +709,10 @@ class LLMCog(commands.Cog, name="llm"):
             plugins["TipsManager"] = TipsManager(
                 getattr(self.bot, "config", None)
             )
+
+        # ユーザー別メモリは常時初期化（ツール有効化は active_tools）
+        if MemoryManager:
+            plugins["MemoryManager"] = MemoryManager(self.bot)
 
         # role 別ツール一覧
         active_tools = self._active_tools_list()
@@ -721,6 +741,7 @@ class LLMCog(commands.Cog, name="llm"):
             plugins["ImageGenerator"],
             plugins["TipsManager"],
             plugins["FeedbackTool"],
+            plugins["MemoryManager"],
         )
 
     async def cog_unload(self):
@@ -1197,8 +1218,90 @@ class LLMCog(commands.Cog, name="llm"):
         )
         return result
 
-    async def _prepare_system_prompt(self, channel_id: int, user_id: int, user_display_name: str) -> str:
-        """persona system_prompt + tools_prompt + language を1本に結合する。"""
+    def _message_asks_about_mentioned_user(self, text: str) -> bool:
+        """本文がメンション先の人物について尋ねているかを粗く判定する。"""
+        # メンショントークンを除去する
+        cleaned = _USER_MENTION_RE.sub(" ", text or "")
+        # 空白を正規化する
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        # 本文が無ければ対象外
+        if not cleaned:
+            return False
+        # 人物照会の合図があれば True
+        return bool(_MEMORY_ABOUT_RE.search(cleaned))
+
+    def _collect_memory_subject_ids(
+        self,
+        requester_id: int,
+        *,
+        message: Optional[discord.Message] = None,
+        text: Optional[str] = None,
+    ) -> List[int]:
+        """関係する他ユーザー ID だけ返す（無関係メンションは空）。
+
+        Bot・依頼者は除外。メンションがあっても「その人について」の合図が
+        無ければ参照しない（言語追従・プライバシー優先）。
+        """
+        # テキストソースを決める
+        source = text if text is not None else (message.content if message else "")
+        # 人物照会でなければ他ユーザーメモリは引かない
+        if not self._message_asks_about_mentioned_user(source or ""):
+            # 空リストを返す
+            return []
+        # 結果リスト
+        collected: List[int] = []
+        # Bot 自身の ID（未ログイン時は除外なし）
+        bot_id = self.bot.user.id if self.bot.user else None
+        # message.mentions があれば優先して拾う
+        if message is not None:
+            # メンション一覧を走査する
+            for user in message.mentions:
+                # 依頼者は除外する
+                if user.id == requester_id:
+                    continue
+                # Bot 自身は除外する
+                if bot_id is not None and user.id == bot_id:
+                    continue
+                # 候補へ追加する
+                collected.append(int(user.id))
+        # テキストからも <@id> を拾う（/chat 用）
+        if source:
+            # マッチを走査する
+            for match in _USER_MENTION_RE.finditer(source):
+                # ID を整数化する
+                uid = int(match.group(1))
+                # 依頼者は除外する
+                if uid == requester_id:
+                    continue
+                # Bot 自身は除外する
+                if bot_id is not None and uid == bot_id:
+                    continue
+                # 候補へ追加する
+                collected.append(uid)
+        # 順序を保ったまま重複を除く
+        seen: set[int] = set()
+        # 出力リスト
+        unique: List[int] = []
+        # 候補を走査する
+        for uid in collected:
+            # 既出ならスキップする
+            if uid in seen:
+                continue
+            # 既出集合へ入れる
+            seen.add(uid)
+            # 出力へ追加する
+            unique.append(uid)
+        # 一意な ID 列を返す
+        return unique
+
+    async def _prepare_system_prompt(
+        self,
+        channel_id: int,
+        user_id: int,
+        user_display_name: str,
+        mentioned_user_ids: Optional[List[int]] = None,
+    ) -> str:
+        """persona system_prompt + tools_prompt + language + memory を1本に結合する。"""
         # personas から自人格テンプレートを取る
         personas = self.llm_config.get("personas") or {}
         persona_entry = personas.get(self.persona_key) or {}
@@ -1243,6 +1346,25 @@ class LLMCog(commands.Cog, name="llm"):
             system_prompt = f"{system_prompt.rstrip()}\n\n{self.language_prompt.strip()}"
             # 結合済みであることをログに残す
             logger.info("[%s] 🌐 [LANG] Merged language_prompt into single system message", self._bot_tag())
+
+        # 依頼者メモ + メンション対象メモを言語固定より前に注入する
+        if self.memory_manager:
+            # プロンプト用メモリ文字列を組み立てる
+            memory_block = self.memory_manager.format_memories_for_prompt(
+                user_id,
+                mentioned_user_ids,
+            )
+            # 非空なら結合する
+            if memory_block:
+                # メモリを system へ付ける
+                system_prompt = f"{system_prompt.rstrip()}\n\n{memory_block}"
+                # 注入をログに残す
+                logger.info(
+                    "[%s] 🧠 [MEMORY] Injected memories for user %s (mentioned=%s)",
+                    self._bot_tag(),
+                    user_id,
+                    list(mentioned_user_ids or []),
+                )
 
         # 末尾にもコード側の言語固定を重ね、最終指示として残す
         system_prompt = f"{system_prompt.rstrip()}\n\n{self._LANGUAGE_ENFORCEMENT_BLOCK}"
@@ -1383,6 +1505,12 @@ class LLMCog(commands.Cog, name="llm"):
                 definitions.append(self.feedback_tool.tool_spec)
             else:
                 logger.warning(f"⚠️ [TOOLS] 'feedback' is in active_tools but feedback_tool is None")
+
+        if 'memory' in active_tools:
+            if self.memory_manager:
+                definitions.append(self.memory_manager.tool_spec)
+            else:
+                logger.warning(f"⚠️ [TOOLS] 'memory' is in active_tools but memory_manager is None")
 
         logger.info(f"[{self._bot_tag()}] 🔧 [TOOLS] Total tools: {len(definitions)}")
 
@@ -2126,8 +2254,18 @@ class LLMCog(commands.Cog, name="llm"):
         if text_content: logger.info(
             f"[{self._bot_tag()}] [on_message] {message.guild.name if message.guild else 'DM'}({message.guild.id if message.guild else 0}),{message.author.name}({message.author.id})💬 [USER_INPUT] {((text_content[:200] + '...') if len(text_content) > 203 else text_content).replace(chr(10), ' ')}")
         thread_id = await self._get_conversation_thread_id(message)
-        system_prompt = await self._prepare_system_prompt(message.channel.id, message.author.id,
-                                                          message.author.display_name)
+        # 他ユーザーメンションがあればその人のメモリも参照する
+        mentioned_ids = self._collect_memory_subject_ids(
+            message.author.id,
+            message=message,
+            text=text_content,
+        )
+        system_prompt = await self._prepare_system_prompt(
+            message.channel.id,
+            message.author.id,
+            message.author.display_name,
+            mentioned_user_ids=mentioned_ids,
+        )
         # language_prompt は _prepare_system_prompt 内で既に結合済み
         messages_for_api: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         # Discord 返信チェーンから会話履歴を収集する
@@ -4051,6 +4189,13 @@ class LLMCog(commands.Cog, name="llm"):
                         user_id=user_id,
                     )
                     logger.info("[%s] feedback tool completed", self._bot_tag())
+                elif self.memory_manager and function_name == self.memory_manager.name:
+                    # 依頼者の個人メモリへ追記する
+                    tool_response_content = await self.memory_manager.run_tool(
+                        arguments=function_args,
+                        user_id=user_id,
+                    )
+                    logger.info("[%s] memory tool completed for user %s", self._bot_tag(), user_id)
                 elif function_name == "image_generator" and self.bot_role == "companion":
                     # ARONA に画像ツールが誤って来た場合の PLANA 誘導
                     ch = self.bot.get_channel(channel_id)
@@ -4162,8 +4307,17 @@ class LLMCog(commands.Cog, name="llm"):
                 f"📨 Received /chat request | {guild_log} | {user_log} | model='{model_in_use}' | text_length={len(message)} chars | images={len(image_contents)}")
             logger.info(
                 f"[/chat] {interaction.guild.name if interaction.guild else 'DM'}({interaction.guild.id if interaction.guild else 0}),{interaction.user.name}({interaction.user.id})💬 [USER_INPUT] {((message[:200] + '...') if len(message) > 203 else message).replace(chr(10), ' ')}")
-            system_prompt = await self._prepare_system_prompt(interaction.channel_id, interaction.user.id,
-                                                              interaction.user.display_name)
+            # /chat 本文の <@id> からも他ユーザーメモリ参照対象を取る
+            mentioned_ids = self._collect_memory_subject_ids(
+                interaction.user.id,
+                text=message,
+            )
+            system_prompt = await self._prepare_system_prompt(
+                interaction.channel_id,
+                interaction.user.id,
+                interaction.user.display_name,
+                mentioned_user_ids=mentioned_ids,
+            )
             # language_prompt は _prepare_system_prompt 内で既に結合済み
             messages_for_api: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
             # /chat も最新発話として言語追従リマインダを付与する
@@ -4682,6 +4836,185 @@ class LLMCog(commands.Cog, name="llm"):
             await interaction.response.send_message(embed=embed, view=view, ephemeral=False)
         else:
             await interaction.followup.send(embed=embed, view=view, ephemeral=False)
+
+    memory_group = app_commands.Group(
+        name="memory",
+        description="Manage your personal LLM memory.",
+    )
+
+    @memory_group.command(name="add", description="Add a note to your personal memory.")
+    @app_commands.describe(content="The note to remember about you.")
+    async def memory_add_slash(self, interaction: discord.Interaction, content: str):
+        """実行者の個人メモリへ自由文を追記する。"""
+        # 応答を遅延させる
+        await interaction.response.defer(ephemeral=False)
+        # プラグイン未初期化なら拒否する
+        if not self.memory_manager:
+            # エラー embed を作る
+            embed = discord.Embed(
+                title="❌ Plugin Error / プラグインエラー",
+                description="MemoryManager is not available.\nMemoryManagerが利用できません。",
+                color=discord.Color.red(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+            # 終了する
+            return
+        # 空内容は拒否する
+        if not (content or "").strip():
+            # 入力不足 embed
+            embed = discord.Embed(
+                title="⚠️ Input Required / 入力が必要です",
+                description="Please provide memory content.\n記憶する内容を入力してください。",
+                color=discord.Color.gold(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+            # 終了する
+            return
+        try:
+            # 実行者 ID のメモへ追記する
+            await self.memory_manager.add_memory(interaction.user.id, content)
+            # 成功 embed を作る
+            embed = discord.Embed(
+                title="✅ Saved to Your Memory / あなたのメモリに保存しました",
+                color=discord.Color.green(),
+            )
+            # 保存内容を表示する
+            embed.add_field(
+                name="Content / 内容",
+                value=f"```{content.strip()[:1000]}```",
+                inline=False,
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+        except Exception as exc:
+            # 失敗をログに残す
+            logger.error(
+                "Failed to save memory for user %s via command: %s",
+                interaction.user.id,
+                exc,
+                exc_info=True,
+            )
+            # エラー embed
+            embed = discord.Embed(
+                title="❌ Save Error / 保存エラー",
+                description="Failed to save to your memory.\nメモリへの保存に失敗しました。",
+                color=discord.Color.red(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+
+    @memory_group.command(name="list", description="List your personal memory notes.")
+    async def memory_list_slash(self, interaction: discord.Interaction):
+        """実行者の個人メモリを Components V2 一覧で表示する。"""
+        # 応答を遅延させる
+        await interaction.response.defer(ephemeral=False)
+        # プラグイン未初期化なら拒否する
+        if not self.memory_manager:
+            # エラー embed を作る
+            embed = discord.Embed(
+                title="❌ Plugin Error / プラグインエラー",
+                description="MemoryManager is not available.\nMemoryManagerが利用できません。",
+                color=discord.Color.red(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+            # 終了する
+            return
+        # UI 言語を解決する
+        lang = resolve_interaction_lang(interaction)
+        # 実行者のメモ一覧を取る
+        notes = self.memory_manager.list_memories(interaction.user.id)
+        # Components V2 一覧 View を作る
+        view = MemoryListLayoutView(
+            memory_manager=self.memory_manager,
+            owner_id=interaction.user.id,
+            notes=notes,
+            lang=lang,
+        )
+        # V2 は view のみ送信する
+        await interaction.followup.send(view=view)
+
+    @memory_group.command(name="clear", description="Clear all notes from your personal memory.")
+    async def memory_clear_slash(self, interaction: discord.Interaction):
+        """実行者の個人メモリを全消去する。"""
+        # 応答を遅延させる
+        await interaction.response.defer(ephemeral=False)
+        # プラグイン未初期化なら拒否する
+        if not self.memory_manager:
+            # エラー embed を作る
+            embed = discord.Embed(
+                title="❌ Plugin Error / プラグインエラー",
+                description="MemoryManager is not available.\nMemoryManagerが利用できません。",
+                color=discord.Color.red(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+            # 終了する
+            return
+        try:
+            # 実行者 ID のメモだけ消す
+            cleared = await self.memory_manager.clear_memories(interaction.user.id)
+            # 成功 embed
+            embed = discord.Embed(
+                title="✅ Memory Cleared / メモリをクリアしました",
+                description=(
+                    f"Cleared {cleared} note(s) from your personal memory.\n"
+                    f"あなたのメモリから {cleared} 件のメモを削除しました。"
+                ),
+                color=discord.Color.green(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
+        except Exception as exc:
+            # 失敗をログに残す
+            logger.error(
+                "Failed to clear memory for user %s via command: %s",
+                interaction.user.id,
+                exc,
+                exc_info=True,
+            )
+            # エラー embed
+            embed = discord.Embed(
+                title="❌ Clear Error / クリアエラー",
+                description="Failed to clear your memory.\nメモリのクリアに失敗しました。",
+                color=discord.Color.red(),
+            )
+            # フッターを付ける
+            self._add_support_footer(embed)
+            # 送信する
+            await interaction.followup.send(
+                embed=embed, view=self._create_support_view(), ephemeral=False
+            )
 
     @app_commands.command(name="clear_history",
                           description="Clears the history of the current conversation thread.")

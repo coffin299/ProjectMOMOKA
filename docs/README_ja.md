@@ -61,6 +61,7 @@
 - 画像認識（対応モデルの場合）
 - 会話履歴
 - Web 検索
+- **ユーザー別メモリ** — `/memory add` `/memory list` `/memory clear` と LLM `memory` ツール。他ユーザーについて尋ねつつメンションしたときだけその人のメモを参照（SettingsDB `user_memories`）
 - **Agent** — メンション・reply・/chat の前段で mode を分類
 - **自動APIキーローテーション** — 複数キーでレートリミット時に切り替え
 
@@ -263,7 +264,7 @@ TTS / 読み上げ設定のロードに失敗した場合、Cog unload 時の空
 
 Web ダッシュボードが変更できるのはギルド管理 namespace（地震、Twitch、Link Fix、読み上げ設定、読み上げ辞書）だけです。ダッシュボード実装は `SettingsDB.save_guild()` / `save_guild_async()` を使用し、対象ギルド以外の行を変更してはいけません。
 
-`logging_channels`、`log_viewer_config`、`fileio_deletion_schedule`、`media_share_entries`、`response_times` はホスト専用 namespace であり、ギルド管理画面から読み書きしてはいけません。チャンネル単位の LLM・画像モデル・TTS 設定もギルド管理ダッシュボードの対象外です。
+`logging_channels`、`log_viewer_config`、`fileio_deletion_schedule`、`media_share_entries`、`response_times`、`user_memories` はホスト専用 namespace であり、ギルド管理画面から読み書きしてはいけません。チャンネル単位の LLM・画像モデル・TTS 設定もギルド管理ダッシュボードの対象外です。
 
 #### 認可マトリクス（Discord / 将来ダッシュボード）
 
@@ -375,6 +376,9 @@ music:
 | `@PLANA` / `@ARONA` `<メッセージ>` | メンションで AI 対話 |
 | （DM への平文） | メンション不要で AI 対話（履歴あり） |
 | `/chat <メッセージ>` | メンションなしで対話（履歴なし。DM でも履歴ヒントは出さない） |
+| `/memory add <内容>` | 自分の個人メモリへ追記 |
+| `/memory list` | 個人メモリ一覧（Components V2・行ごと削除） |
+| `/memory clear` | 自分の個人メモリを全消去 |
 | `/clear_history` | 会話履歴リセット |
 | `/switch-models` | チャンネル専用モデル切替 |
 | `/hotreload_llm_apikeys_and_models` | `configs/llm_config.yaml` を再読込し、API キー・モデル等を再起動なしで両 Bot に反映（Bot 運用者のみ。`admin_user_ids` または `support.developer_user_id`） |

@@ -25,6 +25,7 @@ from MOMOKA.storage.settings.constants import (
     NS_TTS_SETTINGS,
     NS_TWITCH_SETTINGS,
     NS_MEDIA_SHARE_ENTRIES,
+    NS_USER_MEMORIES,
     SCHEMA_VERSION,
 )
 
@@ -222,6 +223,12 @@ class SettingsDB:
                 filename TEXT NOT NULL,
                 expires_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS user_memories (
+                user_id TEXT NOT NULL,
+                entry_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                PRIMARY KEY (user_id, entry_index)
+            );
             CREATE TABLE IF NOT EXISTS vc_playback_sessions (
                 bot_id TEXT NOT NULL,
                 guild_id INTEGER NOT NULL,
@@ -333,6 +340,7 @@ class SettingsDB:
             NS_FILEIO_DELETION_SCHEDULE: self._load_fileio,
             NS_GDRIVE_DELETION_SCHEDULE: self._load_fileio,
             NS_MEDIA_SHARE_ENTRIES: self._load_media_share_entries,
+            NS_USER_MEMORIES: self._load_user_memories,
         }
         # 未知 namespace は従来どおり None とログで扱う。
         loader = loaders.get(namespace)
@@ -362,6 +370,7 @@ class SettingsDB:
             NS_FILEIO_DELETION_SCHEDULE: self._save_fileio,
             NS_GDRIVE_DELETION_SCHEDULE: self._save_fileio,
             NS_MEDIA_SHARE_ENTRIES: self._save_media_share_entries,
+            NS_USER_MEMORIES: self._save_user_memories,
         }
         # 未知 namespace は保存前に例外にする。
         saver = savers.get(namespace)
@@ -1070,6 +1079,61 @@ class SettingsDB:
                     )
                 except (TypeError, ValueError):
                     continue
+
+    @staticmethod
+    def _load_user_memories(
+        conn: sqlite3.Connection,
+    ) -> Optional[Dict[str, List[str]]]:
+        """user_id → [content...] を返す。"""
+        # ユーザー順・エントリ順で全行を読む
+        rows = conn.execute(
+            "SELECT user_id, content FROM user_memories "
+            "ORDER BY user_id, entry_index"
+        ).fetchall()
+        # 行が無ければ未設定
+        if not rows:
+            return None
+        # 公開形状へ組み立てる
+        result: Dict[str, List[str]] = {}
+        # 各行をユーザー別リストへ追記する
+        for user_id, content in rows:
+            # キーを文字列に正規化する
+            result.setdefault(str(user_id), []).append(str(content))
+        # 組み立て結果を返す
+        return result
+
+    @staticmethod
+    def _save_user_memories(conn: sqlite3.Connection, data: Any) -> None:
+        """user_memories を user 単位で置換する（他ユーザーは消さない）。"""
+        # 形状不正は無視（全表 DELETE しない）
+        if not isinstance(data, dict):
+            return
+        # 渡されたユーザーだけ原子的に差し替える
+        for user_id, notes in data.items():
+            # ユーザーキー
+            uid = str(user_id)
+            # 当該ユーザーの旧メモを落とす
+            conn.execute(
+                "DELETE FROM user_memories WHERE user_id = ?",
+                (uid,),
+            )
+            # リスト以外は削除のみ（クリア相当）
+            if not isinstance(notes, list):
+                continue
+            # 新しいメモを書き込む
+            for index, content in enumerate(notes):
+                # 空文字はスキップする
+                text = str(content).strip() if content is not None else ""
+                # 中身が無ければ次へ
+                if not text:
+                    continue
+                # 行を挿入する
+                conn.execute(
+                    "INSERT INTO user_memories "
+                    "(user_id, entry_index, content) "
+                    "VALUES (?, ?, ?)",
+                    (uid, int(index), text),
+                )
 
     @staticmethod
     def _load_log_viewer(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:

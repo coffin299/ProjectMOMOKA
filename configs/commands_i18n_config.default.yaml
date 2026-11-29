@@ -415,6 +415,82 @@ commands_i18n:
         ru: Очищает историю текущей беседы.
         th: ล้างประวัติของเธรดการสนทนาปัจจุบัน
         id: Hapus riwayat percakapan saat ini.
+    memory:
+      description:
+        en: Manage your personal LLM memory.
+        ja: 個人メモリを管理します。
+        ko: 개인 메모리를 관리합니다.
+        vi: Quản lý bộ nhớ cá nhân của bạn.
+        zh-CN: 管理你的个人记忆。
+        zh-TW: 管理你的個人記憶。
+        es: Administra tu memoria personal de la IA.
+        fr: Gérez votre mémoire personnelle de l'IA.
+        de: Verwalte dein persönliches LLM-Gedächtnis.
+        pt-BR: Gerencie sua memória pessoal da IA.
+        ru: Управление личной памятью ИИ.
+        th: จัดการหน่วยความจำส่วนตัวของ AI
+        id: Kelola memori pribadi LLM Anda.
+    memory add:
+      description:
+        en: Add a note to your personal memory.
+        ja: 個人メモリにメモを追加します。
+        ko: 개인 메모리에 메모를 추가합니다.
+        vi: Thêm ghi chú vào bộ nhớ cá nhân.
+        zh-CN: 向个人记忆添加一条笔记。
+        zh-TW: 向個人記憶新增一則筆記。
+        es: Añade una nota a tu memoria personal.
+        fr: Ajoute une note à votre mémoire personnelle.
+        de: Fügt eine Notiz zu deinem persönlichen Gedächtnis hinzu.
+        pt-BR: Adiciona uma nota à sua memória pessoal.
+        ru: Добавить заметку в личную память.
+        th: เพิ่มบันทึกในหน่วยความจำส่วนตัว
+        id: Tambahkan catatan ke memori pribadi Anda.
+      options:
+        content:
+          description:
+            en: The note to remember about you.
+            ja: 記憶する内容。
+            ko: 기억할 내용.
+            vi: Nội dung cần nhớ về bạn.
+            zh-CN: 要记住的内容。
+            zh-TW: 要記住的內容。
+            es: La nota que se recordará sobre ti.
+            fr: La note à retenir à votre sujet.
+            de: Die Notiz, die über dich gespeichert wird.
+            pt-BR: A nota a lembrar sobre você.
+            ru: Заметка о вас.
+            th: ข้อความที่ต้องการให้จำเกี่ยวกับคุณ
+            id: Catatan tentang Anda yang ingin diingat.
+    memory list:
+      description:
+        en: List your personal memory notes.
+        ja: 個人メモリの一覧を表示します。
+        ko: 개인 메모리 목록을 표시합니다.
+        vi: Liệt kê các ghi chú bộ nhớ cá nhân.
+        zh-CN: 列出你的个人记忆笔记。
+        zh-TW: 列出你的個人記憶筆記。
+        es: Enumera las notas de tu memoria personal.
+        fr: Liste les notes de votre mémoire personnelle.
+        de: Listet deine persönlichen Gedächtnisnotizen auf.
+        pt-BR: Lista as notas da sua memória pessoal.
+        ru: Показать заметки личной памяти.
+        th: แสดงรายการบันทึกหน่วยความจำส่วนตัว
+        id: Tampilkan daftar catatan memori pribadi Anda.
+    memory clear:
+      description:
+        en: Clear all notes from your personal memory.
+        ja: 個人メモリをすべて消去します。
+        ko: 개인 메모리를 모두 지웁니다.
+        vi: Xóa toàn bộ ghi chú trong bộ nhớ cá nhân.
+        zh-CN: 清除个人记忆中的全部笔记。
+        zh-TW: 清除個人記憶中的全部筆記。
+        es: Borra todas las notas de tu memoria personal.
+        fr: Efface toutes les notes de votre mémoire personnelle.
+        de: Löscht alle Notizen aus deinem persönlichen Gedächtnis.
+        pt-BR: Limpa todas as notas da sua memória pessoal.
+        ru: Очистить всю личную память.
+        th: ล้างหน่วยความจำส่วนตัวทั้งหมด
+        id: Hapus semua catatan dari memori pribadi Anda.
     play:
       description:
         en: Play a song or add it to the queue.

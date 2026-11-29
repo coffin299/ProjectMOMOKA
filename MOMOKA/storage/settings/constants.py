@@ -3,8 +3,8 @@
 # デフォルト DB パスをリポジトリルート相対で定義する。
 DEFAULT_DB_PATH = "data/momoka.db"
 
-# 正規化スキーマの現行版を定義する（v4: media_share_entries）。
-SCHEMA_VERSION = 4
+# 正規化スキーマの現行版を定義する（v5: user_memories）。
+SCHEMA_VERSION = 5
 
 # チャンネル単位の LLM モデル上書き namespace を定義する。
 NS_CHANNEL_LLM_MODELS = "channel_llm_models"
@@ -34,6 +34,8 @@ NS_FILEIO_DELETION_SCHEDULE = "fileio_deletion_schedule"
 NS_GDRIVE_DELETION_SCHEDULE = NS_FILEIO_DELETION_SCHEDULE
 # Cloudflare Tunnel 一時共有エントリ（再起動耐性）
 NS_MEDIA_SHARE_ENTRIES = "media_share_entries"
+# ホスト全体のユーザー別 LLM メモリ namespace を定義する。
+NS_USER_MEMORIES = "user_memories"
 
 # Web ダッシュボードからギルド単位で変更可能な namespace を集約する。
 GUILD_ADMIN_NAMESPACES = frozenset(
@@ -54,5 +56,6 @@ HOST_ONLY_NAMESPACES = frozenset(
         NS_FILEIO_DELETION_SCHEDULE,
         NS_MEDIA_SHARE_ENTRIES,
         NS_RESPONSE_TIMES,
+        NS_USER_MEMORIES,
     }
 )

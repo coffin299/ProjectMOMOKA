@@ -18,6 +18,7 @@ from MOMOKA.storage.settings.constants import (
     NS_SPEECH_SETTINGS,
     NS_TTS_SETTINGS,
     NS_TWITCH_SETTINGS,
+    NS_USER_MEMORIES,
     SCHEMA_VERSION,
 )
 from MOMOKA.storage.settings.database import (
@@ -44,6 +45,7 @@ __all__ = [
     "NS_SPEECH_SETTINGS",
     "NS_TTS_SETTINGS",
     "NS_TWITCH_SETTINGS",
+    "NS_USER_MEMORIES",
     "SCHEMA_VERSION",
     "SettingsDB",
     "get_default_settings_db",

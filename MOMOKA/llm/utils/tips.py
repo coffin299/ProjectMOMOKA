@@ -1,6 +1,5 @@
 # MOMOKA/llm/utils/tips.py
 import logging
-import random
 from collections import defaultdict, deque
 from typing import List, Dict, Any, Optional
 
@@ -181,11 +180,18 @@ class ResponseTimeTracker:
 
 
 class TipsManager:
-    """LLM待機中に表示するランダムなtipsを管理するクラス"""
+    """LLM待機中の告知・応答時間表示を管理するクラス。"""
+
+    # 固定告知の再利用用メタ（waiting_view 互換）
+    _FEATURE_NOTICE = {
+        "color": discord.Color.orange(),
+        "kind": "feature_notice",
+    }
+
+    # 応答時間がこの秒数以上ならモデル切替の提案を表示する閾値
+    SLOW_MODEL_THRESHOLD = 30
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
-        # tips リストを構築する
-        self.tips = self._create_tips_list()
         # 応答時間トラッカーを内蔵
         self.response_tracker = ResponseTimeTracker()
         # サポートリンク（docs / developer 連絡先）を config から保持する
@@ -241,135 +247,39 @@ class TipsManager:
             en="-# Looking for donations to cover API costs. Click Buy me a coffee to donate from $5.",
         )
 
-    def _announcement_footer_text(self, lang: str) -> str:
-        """tips最下部の告知（画像生成の復活）。"""
-        # 言語別の小文字行を返す
+    def _feature_notice_text(self, lang: str) -> str:
+        """memory / StableDiffusion 復活告知を2行同時に返す。"""
+        # 言語別の2行告知
         return pick_str(
             lang,
-            ja="-# StableDiffusionによる画像生成が復活しました！",
-            en="-# Image generation with Stable Diffusion is back!",
+            ja=(
+                "-# memory機能が復活しました！\n"
+                "-# StableDiffusionによる画像生成が復活しました！"
+            ),
+            en=(
+                "-# Memory is back!\n"
+                "-# Image generation with Stable Diffusion is back!"
+            ),
         )
-
-    def _create_tips_list(self) -> List[Dict[str, Any]]:
-        """tipsのリストを作成する（日英分離）。"""
-        return [
-            {
-                "title_ja": "💡 AIのヒント",
-                "title_en": "💡 AI Tips",
-                "description_ja": (
-                    "**画像を送信できます！**\n"
-                    "画像URLを貼り付けるか、画像ファイルを添付してAIに説明を求めることができます。"
-                ),
-                "description_en": (
-                    "**You can send images!**\n"
-                    "Paste image URLs or attach image files to ask the AI for descriptions."
-                ),
-                "color": discord.Color.blue(),
-            },
-            {
-                "title_ja": "💡 AIのヒント",
-                "title_en": "💡 AI Tips",
-                "description_ja": (
-                    "**会話を続けるには返信機能を！**\n"
-                    "Botのメッセージに返信することで、メンションなしで会話を続けられます。"
-                ),
-                "description_en": (
-                    "**Use reply to continue conversations!**\n"
-                    "Reply to bot messages to continue chatting without mentioning."
-                ),
-                "color": discord.Color.green(),
-            },
-            {
-                "title_ja": "💡 AIのヒント",
-                "title_en": "💡 AI Tips",
-                "description_ja": (
-                    "**モデルを切り替えられます！**\n"
-                    "`/switch-models`コマンドでこのチャンネルのAIモデルを変更できます。"
-                ),
-                "description_en": (
-                    "**You can switch models!**\n"
-                    "Use `/switch-models` command to change the AI model for this channel."
-                ),
-                "color": discord.Color.orange(),
-            },
-            {
-                "title_ja": "💡 AIのヒント",
-                "title_en": "💡 AI Tips",
-                "description_ja": (
-                    "**画像生成も可能！**\n"
-                    "AIに画像生成を依頼すると、StableDiffusionが画像を作成します。"
-                ),
-                "description_en": (
-                    "**Image generation available!**\n"
-                    "Ask the AI to generate images and it will use StableDiffusion."
-                ),
-                "color": discord.Color.gold(),
-            },
-            {
-                "title_ja": "💡 AIのヒント",
-                "title_en": "💡 AI Tips",
-                "description_ja": (
-                    "**検索機能を利用！**\n"
-                    "AIに最新情報を調べてもらうことができます。リアルタイムの情報取得が可能です。"
-                ),
-                "description_en": (
-                    "**Use search functionality!**\n"
-                    "Ask the AI to search for the latest information. Real-time info is available."
-                ),
-                "color": discord.Color.red(),
-            },
-        ]
-
-    def _tip_title(self, tip_data: Dict[str, Any], lang: str) -> str:
-        """tip のタイトルを言語別に返す。"""
-        # 新形式（分離キー）を優先する
-        if "title_ja" in tip_data or "title_en" in tip_data:
-            return pick_str(
-                lang,
-                ja=str(tip_data.get("title_ja") or tip_data.get("title_en") or ""),
-                en=str(tip_data.get("title_en") or tip_data.get("title_ja") or ""),
-            )
-        # 旧形式フォールバック
-        return str(tip_data.get("title") or "")
-
-    def _tip_description(self, tip_data: Dict[str, Any], lang: str) -> str:
-        """tip の本文を言語別に返す。"""
-        # 新形式（分離キー）を優先する
-        if "description_ja" in tip_data or "description_en" in tip_data:
-            return pick_str(
-                lang,
-                ja=str(
-                    tip_data.get("description_ja")
-                    or tip_data.get("description_en")
-                    or ""
-                ),
-                en=str(
-                    tip_data.get("description_en")
-                    or tip_data.get("description_ja")
-                    or ""
-                ),
-            )
-        # 旧形式フォールバック
-        return str(tip_data.get("description") or "")
 
     def get_random_tip(self, *, lang: str = "en") -> discord.Embed:
-        """ランダムなtipのembedを取得する"""
-        tip_data = random.choice(self.tips)
+        """待機用告知 embed（後方互換名）。"""
+        # 固定告知本文
+        notice = self._feature_notice_text(lang)
+        # embed を組み立てる
         embed = discord.Embed(
-            title=self._tip_title(tip_data, lang),
-            description=self._tip_description(tip_data, lang),
-            color=tip_data["color"],
+            title=pick_str(lang, ja="📢 お知らせ", en="📢 Notice"),
+            description=notice,
+            color=self._FEATURE_NOTICE["color"],
         )
-        embed.set_footer(
-            text=self._docs_footer_text(lang)
-        )
+        # docs フッターを付ける
+        embed.set_footer(text=self._docs_footer_text(lang))
+        # embed を返す
         return embed
-
-    # 応答時間がこの秒数以上ならモデル切替の提案を表示する閾値
-    SLOW_MODEL_THRESHOLD = 30
 
     def get_waiting_embed(self, model_name: str, *, lang: str = "en") -> discord.Embed:
         """待機中の embed（後方互換。新規は get_waiting_layout を使う）。"""
+        # 告知 embed を土台にする
         tip_embed = self.get_random_tip(lang=lang)
         # タイトル: モデル名の応答待ち表示
         tip_embed.title = pick_str(
@@ -389,7 +299,7 @@ class TipsManager:
                 en="\n💡 If response is slow, consider switching models with `/switch-models`.",
             )
         original_desc = tip_embed.description or ""
-        # 「予想時間 → 切替提案 → 空行 → tips本文」の構成
+        # 「予想時間 → 切替提案 → 空行 → 告知本文」の構成
         tip_embed.description = f"{time_estimate}{switch_hint}\n\n{original_desc}"
         return tip_embed
 
@@ -403,32 +313,25 @@ class TipsManager:
         include_model: bool = True,
         estimate_model: Optional[str] = None,
     ) -> tuple[str, discord.Color, Dict[str, Any]]:
-        """待機 LayoutView 用の本文・アクセント色・使用 tip を返す。
+        """待機 LayoutView 用の本文・アクセント色・メタを返す。
 
-        tip_data を渡すと同一 tip を維持したままモデル名だけ差し替えできる。
+        tip_data は waiting_view 再利用用。固定告知のため中身は常に同一。
         fallback_from があるときのみクォータ起因のモデル切替案内を付ける。
-        include_model=False のときは tip のみ（router 振り分け中向け）。
+        include_model=False のときは告知のみ（router 振り分け中向け）。
         estimate_model は記録キー（provider/model）。省略時は model_name で照合する。
         """
-        # tip 未指定ならランダムに1つ選ぶ（再利用時は呼び出し側で渡す）
+        # tip_data 未指定なら固定メタを使う
         if tip_data is None:
-            tip_data = random.choice(self.tips)
-        # tip 文言を言語別に取る
-        tip_title = self._tip_title(tip_data, lang)
-        tip_desc = self._tip_description(tip_data, lang)
+            tip_data = dict(self._FEATURE_NOTICE)
+        # 機能復活告知（2行同時）
+        notice = self._feature_notice_text(lang)
         # フッター文言（API費用の寄付募集・連絡先は config 由来）
         footer = self._contact_footer_text(lang)
-        # 最下部の告知（寄付文のさらに下）
-        announcement = self._announcement_footer_text(lang)
-        # 寄付文と告知をこの順で繋ぐ
-        footer = f"{footer}\n{announcement}"
+        # 寄付文の下に告知を置く
+        footer = f"{footer}\n{notice}"
         # router 振り分け中はモデル名・予想時間を出さない
         if not include_model:
-            body = (
-                f"**{tip_title}**\n"
-                f"{tip_desc}\n\n"
-                f"{footer}"
-            )
+            body = f"{footer}"
             accent = tip_data.get("color") or discord.Color.orange()
             return body, accent, tip_data
         # 予想時間の照合キー（記録時の provider/model を優先）
@@ -468,10 +371,8 @@ class TipsManager:
         body = (
             f"{heading}\n"
             f"{time_estimate}{switch_hint}{fallback_notice}\n\n"
-            f"**{tip_title}**\n"
-            f"{tip_desc}\n\n"
             f"{footer}"
         )
-        # tip の色をアクセントに使う
+        # アクセント色
         accent = tip_data.get("color") or discord.Color.orange()
         return body, accent, tip_data

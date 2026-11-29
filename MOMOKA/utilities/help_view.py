@@ -343,6 +343,7 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "• `/switch-models` — チャンネルの AI モデル切替\n"
                 "• `/switch-models-default-server` — サーバー既定モデル\n"
                 "• `/clear_history` — 会話履歴リセット\n"
+                "• `/memory add` `/memory list` `/memory clear` — 個人メモリの追記・一覧・全消去\n"
                 "• `/switch-image-model` `/show-image-model` `/list-image-models`"
                 " — 画像モデル（**PLANA**）\n"
                 "• `/hotreload_llm_apikeys_and_models` — API キー・モデル再読込"
@@ -350,6 +351,7 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "**メモ**\n"
                 "• 対応モデルなら画像添付を認識できます\n"
                 "• 履歴はチャンネル単位で保持されます（DM も同様）\n"
+                "• 個人メモリはユーザー別。他ユーザーについて尋ねつつメンションしたときだけその人のメモを参照します\n"
                 "• Agent ルーターが会話 / コーディング / コマンドを振り分けます"
                 f"{note}"
             )
@@ -370,6 +372,7 @@ class HelpLayoutView(discord.ui.LayoutView):
             "• `/switch-models` — switch channel AI model\n"
             "• `/switch-models-default-server` — server default model\n"
             "• `/clear_history` — reset conversation history\n"
+            "• `/memory add` `/memory list` `/memory clear` — add/list/clear personal memory\n"
             "• `/switch-image-model` `/show-image-model` `/list-image-models`"
             " — image models (**PLANA**)\n"
             "• `/hotreload_llm_apikeys_and_models` — reload API keys / models"
@@ -377,6 +380,7 @@ class HelpLayoutView(discord.ui.LayoutView):
             "**Notes**\n"
             "• Vision-capable models can read attached images\n"
             "• History is kept per channel (same in DMs)\n"
+            "• Personal memory is per-user; only looks up another user when you ask about them with an @mention\n"
             "• Agent router dispatches conversation / coding / command"
             f"{note_en}"
         )
