@@ -97,6 +97,8 @@ PROGRESS_BAR_LENGTH = 28
 VC_STATUS_MAX_LEN = 500
 # キュー終了後に TTS 読み上げ中で退出できなかったときの再試行間隔（秒）
 QUEUE_END_LEAVE_RETRY_INTERVAL = 3.0
+# 長時間曲の途中切断（CDN 期限切れ等）からの同一曲再開の上限回数
+MAX_MID_STREAM_RETRIES = 5
 
 
 def parse_time_to_seconds(time_str: str) -> Optional[int]:
@@ -1425,6 +1427,95 @@ class MusicCog(commands.Cog, name="music_cog"):
                 and track_url
                 and is_youtube_media_url(track_url)
             )
+            # 実音を出したあとの途中切断なら、同一曲を現在位置から再開する
+            # （skip 等の意図的削除は remove_source 側で premature フラグを落とす）
+            is_premature_end = bool(
+                finished_source is not None
+                and getattr(finished_source, "premature_stream_end", False)
+                and finished_track is not None
+                and not getattr(finished_source, "no_audio_failure", False)
+            )
+            # 途中再開位置（絶対秒）。ソースが取れなければギルド位置を使う
+            resume_at = 0
+            if is_premature_end:
+                try:
+                    # MusicAudioSource の絶対位置を優先する
+                    resume_at = int(
+                        max(
+                            0,
+                            float(
+                                finished_source.get_absolute_playback_seconds()
+                            ),
+                        )
+                    )
+                except Exception:
+                    # フォールバック: ギルド状態の現在位置
+                    resume_at = max(0, int(state.get_current_position() or 0))
+                # わずかに巻き戻して継ぎ目の欠落を減らす
+                resume_at = max(0, resume_at - 2)
+            # 途中切断からの再開経路（キュー終了退出を防ぐ）
+            if (
+                is_premature_end
+                and state.mid_stream_retries < MAX_MID_STREAM_RETRIES
+            ):
+                # 再開回数を加算する
+                state.mid_stream_retries += 1
+                # 再生中フラグを下ろして再起動可能にする
+                state.is_playing = False
+                # 再開前のトラッキングを一旦クリアする（seek で再設定される）
+                state.reset_playback_tracking()
+                # 再開開始をログする
+                logger.warning(
+                    "Guild %s: Resuming '%s' after premature stream end "
+                    "(attempt %s/%s, seek=%ss)",
+                    guild_id,
+                    finished_track.title,
+                    state.mid_stream_retries,
+                    MAX_MID_STREAM_RETRIES,
+                    resume_at,
+                )
+                # 空になった終了済みミキサーは捨てる
+                if state.mixer is not None and not state.mixer.has_sources():
+                    spent_mixer = state.mixer
+                    state.mixer = None
+                    spent_mixer.on_source_removed_callback = None
+                    try:
+                        spent_mixer.stop()
+                    except Exception:
+                        pass
+                # 同一曲を途中位置から再開する（YouTube は sections で取り直す）
+                await self._play_next_song(
+                    guild_id,
+                    seek_seconds=resume_at,
+                    retry_track=finished_track,
+                    # 2 回目以降は cookie 付きフォールバック client も試す
+                    use_fallback_clients=(state.mid_stream_retries >= 2 and can_client_fallback),
+                )
+                # 再開成功なら次曲／退出へ進まない
+                if state.is_playing:
+                    # 成功
+                    return
+                # 再開失敗でも上限内ならフォールスルーせず再試行余地を残すためログ
+                logger.warning(
+                    "Guild %s: Mid-stream resume for '%s' did not start "
+                    "(attempt %s/%s)",
+                    guild_id,
+                    finished_track.title,
+                    state.mid_stream_retries,
+                    MAX_MID_STREAM_RETRIES,
+                )
+                # まだ再開枠が残っていれば先頭からもう一度だけ試す
+                if state.mid_stream_retries < MAX_MID_STREAM_RETRIES:
+                    state.mid_stream_retries += 1
+                    await self._play_next_song(
+                        guild_id,
+                        seek_seconds=0,
+                        retry_track=finished_track,
+                        use_fallback_clients=can_client_fallback,
+                    )
+                    if state.is_playing:
+                        return
+
             # NO audio + 403/途中切断などなら同一曲を 1 回だけ代替 client でリトライする
             should_retry_stream = (
                 finished_source is not None
@@ -1486,6 +1577,8 @@ class MusicCog(commands.Cog, name="music_cog"):
 
             # 通常終了・リトライ尽きた場合はカウンタをリセットする
             state.stream_403_retries = 0
+            # 途中再開カウンタもリセットする
+            state.mid_stream_retries = 0
             # 再生中フラグを下ろす
             state.is_playing = False
 
@@ -1870,10 +1963,12 @@ class MusicCog(commands.Cog, name="music_cog"):
         is_seek_operation = seek_seconds > 0
         track_to_play: Optional[Track] = None
 
-        # 403 リトライ時は同一トラックを強制再生する
-        if retry_track is not None and not is_seek_operation:
+        # 403 / 途中再開リトライ時は同一トラックを強制再生する（seek 併用可）
+        if retry_track is not None:
             # リトライ対象をそのまま使う
             track_to_play = retry_track
+            # シーク再開でも current_track を揃えておく
+            state.current_track = retry_track
         elif (is_seek_operation or force_current) and state.current_track:
             # シーク／再起動復元では現在曲を再利用する（キューから取らない）
             track_to_play = state.current_track
@@ -1899,6 +1994,8 @@ class MusicCog(commands.Cog, name="music_cog"):
             state.is_playing = False
             # 403 リトライカウンタもリセットする
             state.stream_403_retries = 0
+            # 途中再開カウンタもリセットする
+            state.mid_stream_retries = 0
             # 再生位置トラッキングを初期化する
             state.reset_playback_tracking()
             # キュー終了時はプログレスバー更新を停止する
@@ -1943,10 +2040,12 @@ class MusicCog(commands.Cog, name="music_cog"):
             # URL 指定の /play なら停止パネル用履歴に残す
             self._remember_play_history_url(state, track_to_play)
 
-        # 新規曲の通常再生開始時は 403 カウンタをリセットする（リトライ中は維持）
+        # 新規曲の通常再生開始時は失敗カウンタをリセットする（リトライ／途中再開中は維持）
         if retry_track is None and not is_seek_operation:
-            # カウンタをゼロに戻す
+            # 403 / NO-audio カウンタをゼロに戻す
             state.stream_403_retries = 0
+            # 途中再開カウンタもゼロに戻す
+            state.mid_stream_retries = 0
 
         state.is_playing = True
         state.is_paused = False
@@ -1994,6 +2093,7 @@ class MusicCog(commands.Cog, name="music_cog"):
             ffmpeg_before_opts = self.ffmpeg_before_options
             if seek_seconds > 0:
                 # シーク指定位置から再生を開始するための開始オプションを構築する
+                # （YouTube パイプは MusicAudioSource 内で --download-sections を使う）
                 ffmpeg_before_opts = f"-ss {seek_seconds} {ffmpeg_before_opts}"
 
             # ensure_stream で実際に成功した player_client 列を最優先で使う
@@ -2014,6 +2114,10 @@ class MusicCog(commands.Cog, name="music_cog"):
                     if youtube_pipe_use_cookies is not None
                     else getattr(track_to_play, "pipe_use_cookies", None)
                 ),
+                # 総時間を渡し、途中切断を「正常終了」と誤認しないようにする
+                expected_duration=getattr(track_to_play, "duration", None),
+                # 途中再開オフセット（パイプは sections、直読みは -ss）
+                start_offset_seconds=float(seek_seconds or 0),
                 executable=self.ffmpeg_path,
                 before_options=ffmpeg_before_opts,
                 options=self.ffmpeg_options,

@@ -833,6 +833,7 @@ def build_ytdlp_pipe_command(
     player_clients: Optional[list[str]] = None,
     format_spec: Optional[str] = None,
     use_cookies: Optional[bool] = None,
+    section_start_seconds: float = 0.0,
 ) -> list[str]:
     """
     FFmpeg へ標準出力パイプするための yt-dlp CLI コマンドを組み立てる。
@@ -841,6 +842,8 @@ def build_ytdlp_pipe_command(
     実際に成功した組み合わせを渡すことで CLI 再抽出の失敗を防ぐ。
     音声コンテナを優先し、無いときだけ 720p 以下の単一ファイルへ落とす。
     video+audio の結合は stdout へ流さない。
+    section_start_seconds > 0 のときは --download-sections で途中から取り、
+    長時間曲の途中再開で先頭から再取得しないようにする。
     """
     # 未指定なら一次候補の先頭1件だけを使う（複数client混在を防ぐ）
     clients = player_clients or [_YOUTUBE_PLAYER_CLIENT_PRIMARY[0]]
@@ -861,8 +864,15 @@ def build_ytdlp_pipe_command(
     if safe_format and safe_format != _PIPE_FORMAT_DEFAULT:
         # その ID が全滅したときだけ既定チェーンへ進む
         fmt = f"{safe_format}/{_PIPE_FORMAT_DEFAULT}"
+    # 途中再開位置（秒）。負値は先頭扱い
+    section_start = max(0.0, float(section_start_seconds or 0.0))
     # パイプがどの形式を要求したかを残す（cookie は出さない）
-    logger.info("yt-dlp pipe selector format=%s clients=%s", fmt, client_arg)
+    logger.info(
+        "yt-dlp pipe selector format=%s clients=%s section_start=%.1fs",
+        fmt,
+        client_arg,
+        section_start,
+    )
     # PATH 上の JS ランタイム名をカンマ連結する（EJS 解決に必須）
     js_runtime_names = ",".join(_detect_js_runtimes().keys()) or "deno"
     # 現在の Python で yt_dlp モジュールを起動する
@@ -904,6 +914,19 @@ def build_ytdlp_pipe_command(
         "--extractor-args",
         f"youtube:player_client={client_arg}",
     ]
+    # 途中再開時はセクション指定で先頭からの再パイプを避ける
+    if section_start > 0.5:
+        # 秒単位で開始〜末尾までを取る（小数は切り捨て秒）
+        start_sec = int(section_start)
+        # yt-dlp の *START-END 書式（END=inf で末尾まで）
+        cmd.extend(
+            [
+                "--download-sections",
+                f"*{start_sec}-inf",
+                # キーフレーム境界でのずれを許容して区間切りを安定させる
+                "--force-keyframes-at-cuts",
+            ]
+        )
     # Provider有効時はパイプ側の再抽出にも同じ接続先を渡す。
     if _bgutil_provider_base_url:
         # plugin固有引数を別のextractor-argsとして追加する。

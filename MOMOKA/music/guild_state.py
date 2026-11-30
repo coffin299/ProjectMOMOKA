@@ -59,8 +59,10 @@ class GuildState:
         self._playing_next: bool = False  # 次の曲を再生中かどうかのフラグ
         # music ソース削除が on_source_removed 経由で処理中か（mixer_finished との二重遷移防止）
         self._music_source_removed: bool = False
-        # パイプ 403 による同一曲リトライ回数（最大 1）
+        # パイプ 403 / NO-audio による同一曲リトライ回数（最大 1）
         self.stream_403_retries: int = 0
+        # 長時間曲の途中切断からの同一曲再開回数（上限は MusicCog 側）
+        self.mid_stream_retries: int = 0
         self.last_now_playing_message: Optional[discord.Message] = None
         # プログレスバー定期更新タスク（未起動時は None）
         self.progress_update_task: Optional[asyncio.Task] = None

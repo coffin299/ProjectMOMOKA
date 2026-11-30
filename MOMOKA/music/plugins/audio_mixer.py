@@ -366,6 +366,14 @@ class AudioMixer(discord.AudioSource):
                     self.sources.pop(name, None)
                     self.volumes.pop(name, None)
                     self._source_locks.pop(name, None)
+                # skip 等の意図的削除では途中再開判定を抑止する
+                if removed_source is not None and hasattr(removed_source, "request_stop"):
+                    # 以後の空 read を途中切断とみなさない
+                    removed_source.request_stop()
+                    # 競合で先に立った premature もクリアする
+                    if hasattr(removed_source, "premature_stream_end"):
+                        # 意図的スキップなので再開しない
+                        removed_source.premature_stream_end = False
                 if removed_source and hasattr(removed_source, 'cleanup'):
                     removed_source.cleanup()
             finally:
@@ -462,6 +470,26 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
     STARTUP_GRACE_FRAMES = 500
     # 3840バイト = 960サンプル × 2バイト(16bit) × 2チャンネル(ステレオ) = 20ms分の無音PCMフレーム
     SILENCE_FRAME = b'\x00' * 3840
+    # 残時間がこれより大きいときだけ途中切断とみなす（秒）
+    EARLY_END_MIN_REMAINING_SEC = 30.0
+    # 総時間に対する途中切断判定の下限比率（短い曲向け）
+    EARLY_END_MIN_REMAINING_RATIO = 0.02
+    # stderr に含まれると再試行対象にするマーカー（正常 EOF / broken pipe は含めない）
+    _STREAM_CUT_MARKERS = (
+        "0 bytes read",
+        "partial file",
+        "giving up after",
+        "invalid data found",
+        "nothing was encoded",
+        "truncated",
+        "requested format is not available",
+        "server returned 4",
+        "error in the pull function",
+        "connection reset",
+        "i/o error",
+        "http error",
+        "session has been invalidated",
+    )
 
     def __init__(
         self,
@@ -474,6 +502,8 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         player_clients: Optional[list] = None,
         pipe_format: Optional[str] = None,
         pipe_use_cookies: Optional[bool] = None,
+        expected_duration: Optional[float] = None,
+        start_offset_seconds: float = 0.0,
         executable: str = "ffmpeg",
         before_options: Optional[str] = None,
         options: Optional[str] = None,
@@ -489,6 +519,18 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         self.title = title
         # ギルドID（ログ用）
         self.guild_id = guild_id
+        # メタデータ上の総再生秒（未知なら None / 0）
+        try:
+            self.expected_duration = (
+                float(expected_duration) if expected_duration is not None else None
+            )
+        except (TypeError, ValueError):
+            self.expected_duration = None
+        # このソース開始時点の曲内オフセット（途中再開時に加算する）
+        try:
+            self.start_offset_seconds = max(0.0, float(start_offset_seconds or 0.0))
+        except (TypeError, ValueError):
+            self.start_offset_seconds = 0.0
         # read()呼び出し回数（FFmpeg起動猶予の判定に使用）
         self._read_count = 0
         # 実 PCM（無音パディング以外）を出したフレーム数（再生位置算出用）
@@ -509,6 +551,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         self.http_forbidden_failure: bool = False
         # 403 以外でも代替 client 再試行すべきストリーム失敗か（途中切断等）
         self.stream_retryable_failure: bool = False
+        # 実音を出したあと、想定より早くストリームが切れたか
+        self.premature_stream_end: bool = False
+        # skip / seek / stop など外部からの意図的停止（途中再開判定を抑止する）
+        self._stop_requested: bool = False
         # パイプ再生時に使う player_client 列（未指定なら一次セット）
         self._player_clients = player_clients
 
@@ -561,11 +607,13 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         # YouTube: yt-dlp → FFmpeg(pipe:0)
         if use_ytdlp_pipe and webpage_url:
             # yt-dlp CLI コマンドを組み立てる（抽出成功時の format / client / cookie を引き継ぐ）
+            # 途中再開は --download-sections で先頭再取得を避ける
             ytdlp_cmd = build_ytdlp_pipe_command(
                 webpage_url,
                 player_clients=player_clients,
                 format_spec=pipe_format,
                 use_cookies=pipe_use_cookies,
+                section_start_seconds=self.start_offset_seconds,
             )
             # yt-dlp を起動し stdout をパイプする（停止時は子プロセスもまとめて殺す）
             self._ytdlp_proc = _spawn_ytdlp(ytdlp_cmd, self._process_job)
@@ -583,15 +631,22 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
                 self._ytdlp_stderr_pump.start()
                 # パイプ再生であることをログする
                 logger.info(
-                    "Guild %s: Using yt-dlp pipe for '%s' (avoids googlevideo 403)",
+                    "Guild %s: Using yt-dlp pipe for '%s' (avoids googlevideo 403, offset=%.1fs)",
                     guild_id,
                     title,
+                    self.start_offset_seconds,
                 )
-                # シーク等の before_options はパイプ入力では入力前に効きにくい。
-                # -ss だけは出力側（-i の後）へ回して途中再開を可能にする。
+                # セクション指定済みなら FFmpeg 側 -ss は二重シークになるので付けない。
+                # セクション未使用の短いオフセットだけ出力側 -ss に回す。
                 seek_out_args: list = []
+                # セクション開始を使っているか
+                using_section = self.start_offset_seconds > 0.5
                 # 残りの before_options（reconnect 等）はパイプ経路では使わない。
-                if isinstance(before_options, str) and before_options.strip():
+                if (
+                    not using_section
+                    and isinstance(before_options, str)
+                    and before_options.strip()
+                ):
                     # シェル風に分割する。
                     before_tokens = shlex.split(before_options)
                     # トークンを走査して -ss とその値だけ抜き出す。
@@ -774,6 +829,82 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         # 1 フレーム = 20ms
         return self._produced_audio_frames * 0.02
 
+    def get_absolute_playback_seconds(self) -> float:
+        """曲先頭からの絶対再生位置（開始オフセット + 本ソースの PCM 秒）。"""
+        # 途中再開オフセットに今回出した秒を足す
+        return self.start_offset_seconds + self.get_produced_audio_seconds()
+
+    def request_stop(self) -> None:
+        """skip / stop / seek による意図的停止を記録し、途中再開判定を抑止する。"""
+        # 以降の read 終了処理で premature を立てない
+        self._stop_requested = True
+
+    def _mark_stream_failure_from_stderr(self, combined_err: str) -> None:
+        """stderr テキストから 403 / 途中切断フラグを立てる。"""
+        # 小文字化した結合エラー文字列
+        text = (combined_err or "").lower()
+        # Forbidden / HTTP 403
+        if "403" in text or "forbidden" in text:
+            # HTTP 403 失敗フラグを立てる
+            self.http_forbidden_failure = True
+            # 代替 client / 再開リトライ候補にも含める
+            self.stream_retryable_failure = True
+            # 以降のマーカー判定は不要
+            return
+        # 途中切断・不完全ヘッダ・再試行尽きなど
+        if any(marker in text for marker in self._STREAM_CUT_MARKERS):
+            # ストリーム再試行フラグを立てる
+            self.stream_retryable_failure = True
+
+    def _evaluate_premature_end(self, combined_err: str) -> None:
+        """実音出力後の早期終了を判定し、再開用フラグを立てる。"""
+        # 絶対再生位置（秒）
+        played = self.get_absolute_playback_seconds()
+        # stderr 由来の切断兆候（403 等）を先に拾う
+        self._mark_stream_failure_from_stderr(combined_err)
+        # メタデータ上の総時間
+        duration = self.expected_duration
+        # duration が分かるときは残時間を最優先（正常 EOF の stderr 誤爆を防ぐ）
+        if isinstance(duration, (int, float)) and duration > 0:
+            # 想定よりどれだけ手前で止まったか
+            remaining = float(duration) - played
+            # 終端付近の揺らぎを許容する閾値
+            tolerance = max(
+                self.EARLY_END_MIN_REMAINING_SEC,
+                float(duration) * self.EARLY_END_MIN_REMAINING_RATIO,
+            )
+            # 終端付近なら正常終了（stderr マーカーがあっても再開しない）
+            if remaining <= tolerance:
+                # 途中切断ではない
+                return
+            # 残時間が大きい = 途中切断
+            self.premature_stream_end = True
+            # 再開対象にする
+            self.stream_retryable_failure = True
+            # 詳細を WARN に残す
+            logger.warning(
+                "Guild %s: Premature stream end for '%s' "
+                "(played=%.1fs duration=%.1fs remaining=%.1fs)",
+                self.guild_id,
+                self.title,
+                played,
+                float(duration),
+                remaining,
+            )
+            # duration 判定で確定
+            return
+        # duration 不明のときだけ stderr 切断マーカーで途中切断扱いする
+        if self.stream_retryable_failure and not self.no_audio_failure:
+            # 明示フラグを立てる
+            self.premature_stream_end = True
+            # ログに残す
+            logger.warning(
+                "Guild %s: Stream cut after audio for '%s' (played=%.1fs, stderr markers)",
+                self.guild_id,
+                self.title,
+                played,
+            )
+
     def _process_still_starting(self) -> bool:
         """FFmpeg / yt-dlp がまだ生存しているか（起動待ち判定用）。"""
         # FFmpeg 生存
@@ -853,23 +984,8 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         # stderr を拾ってリトライ判定材料にする
         stderr_output = self._read_stderr_file()
         ytdlp_err = self._read_ytdlp_stderr()
-        combined_err = f"{stderr_output}\n{ytdlp_err}".lower()
-        if "403" in combined_err or "forbidden" in combined_err:
-            self.http_forbidden_failure = True
-            self.stream_retryable_failure = True
-        elif any(
-            marker in combined_err
-            for marker in (
-                "0 bytes read",
-                "partial file",
-                "giving up after",
-                "invalid data found",
-                "nothing was encoded",
-                "truncated",
-                "requested format is not available",
-            )
-        ):
-            self.stream_retryable_failure = True
+        # 結合テキストから失敗種別を立てる
+        self._mark_stream_failure_from_stderr(f"{stderr_output}\n{ytdlp_err}")
         logger.warning(
             "Guild %s: Failed to prime audio for '%s' within %.1fs "
             "(reads=%s)\n  stderr=%s\n  ytdlp_stderr=%s",
@@ -935,6 +1051,8 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         # --- 本当にソース終了 ---
         stderr_output = self._read_stderr_file()
         ytdlp_err = self._read_ytdlp_stderr()
+        # 失敗判定用に stderr を結合する
+        combined_err = f"{stderr_output}\n{ytdlp_err}".lower()
 
         if not self._has_produced_audio:
             returncode = None
@@ -946,30 +1064,8 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
 
             # NO audio 失敗フラグを立てる（コールバック側でリトライ判定に使う）
             self.no_audio_failure = True
-            # stderr 結合テキストで失敗種別を判定する
-            combined_err = f"{stderr_output}\n{ytdlp_err}".lower()
-            # Forbidden / HTTP 403 なら明示フラグを立てる
-            if "403" in combined_err or "forbidden" in combined_err:
-                # HTTP 403 失敗フラグを立てる
-                self.http_forbidden_failure = True
-                # 代替 client リトライ候補にも含める
-                self.stream_retryable_failure = True
-            # 途中切断・不完全ヘッダ・再試行尽きもリトライ候補とする
-            elif any(
-                marker in combined_err
-                for marker in (
-                    "0 bytes read",
-                    "partial file",
-                    "giving up after",
-                    "invalid data found",
-                    "nothing was encoded",
-                    "truncated",
-                    # yt-dlp CLI 側の format 全滅も代替 client で再試行する
-                    "requested format is not available",
-                )
-            ):
-                # ストリーム再試行フラグを立てる
-                self.stream_retryable_failure = True
+            # stderr から 403 / 途中切断フラグを立てる
+            self._mark_stream_failure_from_stderr(combined_err)
 
             # フォーマット欠落等の再試行対象なので ERROR ではなく WARN に落とす
             logger.warning(
@@ -980,11 +1076,40 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
                 f"  stderr={stderr_output}\n"
                 f"  ytdlp_stderr={ytdlp_err}"
             )
-        else:
+        elif self._stop_requested:
+            # skip / stop / seek による停止。途中再開はしない
             logger.info(
-                f"Guild {self.guild_id}: FFmpeg for '{self.title}' finished normally "
-                f"after {self._read_count} reads."
+                "Guild %s: FFmpeg for '%s' stopped by request after %s reads "
+                "(absolute=%.1fs).",
+                self.guild_id,
+                self.title,
+                self._read_count,
+                self.get_absolute_playback_seconds(),
             )
+        else:
+            # 長時間曲などで CDN / パイプが途中切れしていないか判定する
+            self._evaluate_premature_end(combined_err)
+            # 途中切断なら WARN、そうでなければ通常終了ログ
+            if self.premature_stream_end:
+                # 再開経路へ渡すためのログ
+                logger.warning(
+                    "Guild %s: FFmpeg for '%s' ended early after %.1fs absolute "
+                    "(reads=%s); will attempt mid-track resume",
+                    self.guild_id,
+                    self.title,
+                    self.get_absolute_playback_seconds(),
+                    self._read_count,
+                )
+            else:
+                # 想定どおり末尾まで到達
+                logger.info(
+                    "Guild %s: FFmpeg for '%s' finished normally after %s reads "
+                    "(absolute=%.1fs).",
+                    self.guild_id,
+                    self.title,
+                    self._read_count,
+                    self.get_absolute_playback_seconds(),
+                )
 
         return b""
 
@@ -1017,6 +1142,8 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
 
     def cleanup(self):
         """FFmpeg / yt-dlp プロセスと一時ファイルのクリーンアップ"""
+        # 外部停止扱いにして、kill 直後の空 read を途中切断と誤認しない
+        self.request_stop()
         logger.info(f"Guild {self.guild_id}: Music FFmpeg process for '{self.title}' is being cleaned up.")
         # FFmpeg の wait より先に Deno ごと止める。wait が返らないと回収できないため。
         self._reap_process_job()
