@@ -1,6 +1,6 @@
 //! YouTube / ニコニコ埋め込み WebView（メモリ抑制付き）。
 
-use crate::cookies::{self, nico_domain_ok, yt_domain_ok};
+use crate::cookies::{self, google_login_host_ok, nico_domain_ok, yt_domain_ok};
 use crate::host_api::main_api;
 use crate::state::{AppState, YtLogin};
 use serde::Deserialize;
@@ -45,7 +45,10 @@ pub fn is_allowed_web_url(raw: &str) -> bool {
     let Some(host) = parsed.host_str() else {
         return false;
     };
-    yt_domain_ok(host) || nico_domain_ok(host) || login_challenge_ok(host)
+    yt_domain_ok(host)
+        || nico_domain_ok(host)
+        || google_login_host_ok(host)
+        || login_challenge_ok(host)
 }
 
 /// 永続プロファイルディレクトリ。

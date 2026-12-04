@@ -102,6 +102,18 @@ fn browser_get_url(app: AppHandle) -> Result<String, String> {
     browser::browser_current_url(&app)
 }
 
+#[tauri::command]
+async fn browser_export_cookies(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    site: Option<String>,
+) -> Result<(), String> {
+    // 未指定は YouTube
+    let site = site.unwrap_or_else(|| "youtube".into());
+    // 手動保存（ページ読込 debounce を待たない）
+    cookies::export_site_cookies(&app, state.inner(), &site, false).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = AppState::new();
@@ -118,6 +130,7 @@ pub fn run() {
             browser_set_visible,
             browser_navigate,
             browser_reload,
+            browser_export_cookies,
             browser_go_back,
             browser_go_forward,
             browser_get_url,

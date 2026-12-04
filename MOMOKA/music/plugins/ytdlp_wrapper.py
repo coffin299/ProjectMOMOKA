@@ -827,6 +827,33 @@ def youtube_pipe_use_cookies(*, retry: bool) -> bool:
     return True
 
 
+def youtube_alternate_pipe_clients(
+    failed_clients: Optional[list[str]] = None,
+) -> list[str]:
+    """
+    パイプ再生失敗後に試す単一 player_client を返す。
+    extract 成功 client と同じ android へ戻すと bot/403 が再現するため、未使用 client を優先する。
+    """
+    # 直前に失敗した client 名を集合化する
+    failed = {str(name).strip() for name in (failed_clients or []) if name}
+    # PRIMARY → FALLBACK の順で未使用を探す
+    ordered = list(_YOUTUBE_PLAYER_CLIENT_PRIMARY) + list(
+        _YOUTUBE_PLAYER_CLIENT_FALLBACK
+    )
+    # 失敗済みでない最初の client を単一指定で返す
+    for client in ordered:
+        # 既にパイプで落ちた client は飛ばす
+        if client not in failed:
+            # 1 client だけ返す（複数混在を避ける）
+            return [client]
+    # 候補を使い切った場合は FALLBACK 先頭、無ければ android
+    if _YOUTUBE_PLAYER_CLIENT_FALLBACK:
+        # 静的 FALLBACK を複製して返す
+        return list(_YOUTUBE_PLAYER_CLIENT_FALLBACK)
+    # 最終手段
+    return ["android"]
+
+
 def build_ytdlp_pipe_command(
     webpage_url: str,
     *,
@@ -911,8 +938,9 @@ def build_ytdlp_pipe_command(
         js_runtime_names,
         "--remote-components",
         "ejs:github",
+        # extract API 側と同様に player_js_variant=tv を付け、CLI 再抽出だけの bot 検出を減らす
         "--extractor-args",
-        f"youtube:player_client={client_arg}",
+        f"youtube:player_client={client_arg};player_js_variant=tv",
     ]
     # 途中再開時はセクション指定で先頭からの再パイプを避ける
     if section_start > 0.5:

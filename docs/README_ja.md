@@ -68,7 +68,7 @@
 ### 2. 音楽再生機能
 
 両ボットでボイスチャンネル再生が可能です（キュー・ループ・シャッフルなど）。
-ストリーム取得失敗（HTTP 403 / NO audio 等）時はエラーパネルを出し、`current_track` をクリアして次の `/play` が詰まらないように復旧します。YouTube のみ代替 `player_client` で 1 回リトライします（ニコニコ等の非 YouTube には適用しません）。
+ストリーム取得失敗（HTTP 403 / NO audio / YouTube bot 認証要求等）時はエラーパネルを出し、`current_track` をクリアして次の `/play` が詰まらないように復旧します。YouTube のみ、失敗した `player_client` 以外の代替 client + cookie で 1 回リトライします（ニコニコ等の非 YouTube には適用しません）。パイプ側の yt-dlp が先に落ちた場合は FFmpeg の空待ちを打ち切り、プロセスツリーを回収してからリトライします。
 長時間曲（目安 1 時間超）で CDN / パイプが途中切断した場合は「曲終了→VC 退出」と誤認せず、再生位置から同一曲を最大 5 回まで自動再開します（YouTube パイプは `--download-sections` で途中から取り直す）。
 ただし **同一 VC への同時接続は不可**（負荷対策）。片方の Bot が接続中のチャンネルへ、もう一方は入れません。既に同居している場合は **ARONA（companion）のみ切断**し、PLANA を維持します。
 
@@ -207,7 +207,7 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
    pip install -r requirements.txt
    python main.py
    ```
-   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する。非表示時は WebView を hide してメモリを抑える。  
+   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。  
    ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
    API は `127.0.0.1` のみ・起動時 Bearer トークン必須（**ギルド管理者向け Web ダッシュボードとは別**。ブラウザ公開しない）。  
    全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記。起動時 GUI は `.log` 末尾 **最大 10000 行** を復元表示（再起動後も履歴維持・Join/Leave 含む）。Clear は画面のみ。  
@@ -398,7 +398,7 @@ music:
 | `/seek` `/volume` `/queue` `/shuffle` `/clear` `/remove` `/nowplaying` `/loop` | キュー・音量など |
 | `/hotreload_yt_cookies` | YouTube cookie 再読込（Bot 運用者のみ。`admin_user_ids` または `support.developer_user_id`） |
 
-YouTube cookie はプロジェクト直下の `youtube_cookies.txt`（または `youtube_cookie.txt` / `music.youtube_cookie_file`）を原本とし、**起動時に非空なら自動ロード**して `data/youtube_cookies.runtime.txt` へコピーします（原本の書き戻し破壊を防ぐ）。起動後にファイルを置き直したとき用に `/hotreload_yt_cookies`（Bot 運用者のみ）もあります。
+YouTube cookie はプロジェクト直下の `youtube_cookies.txt`（または `youtube_cookie.txt` / `music.youtube_cookie_file`）を原本とし、**起動時に非空なら自動ロード**して `data/youtube_cookies.runtime.txt` へコピーします（原本の書き戻し破壊を防ぐ）。起動後にファイルを置き直したとき用に `/hotreload_yt_cookies`（Bot 運用者のみ）もあります。ログに `Sign in to confirm you're not a bot` が出る場合は cookie の期限切れが多いので、Host GUI の Web タブで YouTube にログインし「YT cookie 保存」→ 必要なら `/hotreload_yt_cookies` してください。
 
 Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル、Progress はインラインコード1行（`バー 時間 / 総時間`）。位置は実 PCM フレーム基準。再生開始前に実音フレームをプライムしてから Discord へ流す（起動無音で数秒ズレるのを防止）。Pause / Skip / Stop（Confirm/Cancel）/ Loop / QLoop / QShuffle（待ちキューは Queue 差し替えなしの in-place シャッフル）。次曲があるときだけ下部にキュー（最大5曲＋ページング）を表示。URL 指定の `/play` は停止パネルに履歴 URL を残す。キュー終了・停止・切断時は再生中と同型レイアウトのまま見出しを `Queue Finished` / `Playback Stopped` / `Playback Ended` に差し替え、最後に流した曲のタイトル（URLリンク）・チャンネル名・サムネ・Requested By を維持し、パネル最下部のエラー表示欄（コードブロック）に短いステータスを出し、操作ボタンはグレーアウト（`Buy me a coffee...` の寄付リンクのみ有効）。
 プレイリスト取得上限は `music.max_playlist_items`（既定 10000）。

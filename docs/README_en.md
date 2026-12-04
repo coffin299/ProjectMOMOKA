@@ -68,7 +68,7 @@ Mention `@PLANA` or `@ARONA` to chat. **In DMs, no mention is required** — pla
 ### 2. Music Playback
 
 Both bots can play in voice channels (queue, loop, shuffle, etc.).
-On stream failures (HTTP 403 / NO audio, etc.), an error panel is shown and `current_track` is cleared so the next `/play` is not stuck. YouTube-only: one retry with an alternate `player_client` (not applied to NicoNico and other non-YouTube sources).
+On stream failures (HTTP 403 / NO audio / YouTube bot challenges, etc.), an error panel is shown and `current_track` is cleared so the next `/play` is not stuck. YouTube-only: one retry with an alternate `player_client` (not the one that just failed) plus cookies (not applied to NicoNico and other non-YouTube sources). If pipe-side yt-dlp exits first, empty FFmpeg waits are aborted and the process tree is reaped before retry.
 If a long track (often 1h+) is cut mid-stream by CDN/pipe expiry, the bot does **not** treat it as queue end / VC leave: it auto-resumes the same track from the current position up to 5 times (YouTube pipe uses `--download-sections` for mid-track resume).
 They **cannot share the same VC at once** (load control): if one bot is already connected, the other is refused. If both are already in the same channel, **ARONA (companion) disconnects** and PLANA stays.
 
@@ -196,7 +196,7 @@ Recommended: rate-limit `/d/*` on Cloudflare. Do not force Cloudflare Access log
    pip install -r requirements.txt
    python main.py
    ```
-   On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC, LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API; the WebView is hidden when not selected to reduce memory.  
+   On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC, LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API (plus manual “YT / Nico cookie save” buttons); the WebView is hidden when not selected to reduce memory. Opening the Host API URL in a normal browser will not drive the Web tab — use the Host GUI from `startMOMOKA.bat`.  
    Log colors: `[USER_INPUT]` yellow-green, `[LLM_RESPONSE]` cyan, `[GUILD_EVENT]` blue; `[PLANA]` / `[ARONA]` tag colors unchanged. `[LLM_RESPONSE]` includes `requester_id=<Discord user id>` for search.  
    API binds `127.0.0.1` only with a startup Bearer token (**not** the future guild-admin web dashboard; do not expose in a browser).  
    All logs append to `data/momoka_gui.txt` and `data/momoka_gui.log`. On start the GUI restores up to **10000 lines** from the `.log` tail (history across restarts, including join/leave). Clear affects the UI only.  
@@ -366,7 +366,7 @@ llm:
 | `/seek` `/volume` `/queue` `/shuffle` `/clear` `/remove` `/nowplaying` `/loop` | Queue & volume |
 | `/hotreload_yt_cookies` | Reload YouTube cookies (bot operators only: `admin_user_ids` or `support.developer_user_id`) |
 
-YouTube cookies use a project-root source file (`youtube_cookies.txt`, `youtube_cookie.txt`, or `music.youtube_cookie_file`). **On startup, any non-empty match is loaded automatically** into `data/youtube_cookies.runtime.txt` so yt-dlp write-back cannot wipe the original. `/hotreload_yt_cookies` refreshes that copy after you replace the file while the bot is running.
+YouTube cookies use a project-root source file (`youtube_cookies.txt`, `youtube_cookie.txt`, or `music.youtube_cookie_file`). **On startup, any non-empty match is loaded automatically** into `data/youtube_cookies.runtime.txt` so yt-dlp write-back cannot wipe the original. `/hotreload_yt_cookies` refreshes that copy after you replace the file while the bot is running. If logs show `Sign in to confirm you're not a bot`, cookies are often expired — sign in via the Host GUI Web tab, use “YT cookie save”, then run `/hotreload_yt_cookies` if needed.
 
 Now Playing panel (Components V2): title (##) with channel under it; progress as one inline-code line (`bar time / total`). Position is based on real PCM frames. Audio is primed before Discord `play` so startup silence does not shift the audible start by a few seconds. Pause / Skip / Stop (Confirm/Cancel) / Loop / QLoop / QShuffle (in-place queue shuffle; does not replace the Queue object). Queue list (up to 5 + paging) only when upcoming tracks exist. URL `/play` queries are kept as history on the stopped panel. When the queue ends, playback stops, or the bot disconnects, the panel keeps the same layout with the header swapped to `Queue Finished` / `Playback Stopped` / `Playback Ended`, retains the last track’s title (URL link), channel name, thumbnail, and Requested By, shows a short status in the bottom error banner code block, and greys out all controls except the `Buy me a coffee...` donation link.
 Playlist fetch limit is `music.max_playlist_items` (default 10000).

@@ -489,6 +489,12 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         "i/o error",
         "http error",
         "session has been invalidated",
+        # YouTube bot / ログイン要求（パイプ再試行の対象にする）
+        "sign in to confirm",
+        "confirm you're not a bot",
+        "confirm youre not a bot",
+        "use --cookies",
+        "login required",
     )
 
     def __init__(
@@ -907,6 +913,15 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
 
     def _process_still_starting(self) -> bool:
         """FFmpeg / yt-dlp がまだ生存しているか（起動待ち判定用）。"""
+        # パイプ入力役の yt-dlp が先に死んだら、以降の PCM は期待できない。
+        # FFmpeg だけ生きて空 pipe を読む待ちを続けるとメモリと prime 時間が無駄になる。
+        try:
+            if self._ytdlp_proc is not None and self._ytdlp_proc.poll() is not None:
+                # yt-dlp 終了済みなので起動待ち扱いにしない
+                return False
+        except Exception:
+            # 生存確認自体が失敗したら起動中とはみなさない
+            return False
         # FFmpeg 生存
         process_alive = False
         try:
@@ -914,7 +929,7 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
                 process_alive = self._process.poll() is None
         except Exception:
             process_alive = False
-        # yt-dlp 生存
+        # yt-dlp 生存（パイプ未使用時は常に False）
         ytdlp_alive = False
         try:
             if self._ytdlp_proc is not None:

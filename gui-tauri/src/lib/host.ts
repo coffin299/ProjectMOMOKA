@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { apiGet } from "./api";
 import { getApiOrigin, hasSession } from "./session";
@@ -6,6 +6,12 @@ import type { SnapshotPayload } from "./stores/status";
 
 /** Tauri シェル内かどうか（Web タブ IPC 用）。 */
 export function isTauriShell(): boolean {
+  // 公式 API を優先し、無い環境だけ legacy 判定へ落とす
+  try {
+    if (typeof isTauri === "function" && isTauri()) return true;
+  } catch {
+    /* ignore */
+  }
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
@@ -85,6 +91,14 @@ export async function browserGoForward(): Promise<void> {
 export async function browserGetUrl(): Promise<string> {
   if (!isTauriShell()) return "";
   return invoke<string>("browser_get_url");
+}
+
+/** ログイン後に手動で cookie を Host API へ送る。 */
+export async function browserExportCookies(
+  site: "youtube" | "niconico" = "youtube"
+): Promise<void> {
+  if (!isTauriShell()) return;
+  await invoke("browser_export_cookies", { site });
 }
 
 export function onYoutubeCookieStatus(

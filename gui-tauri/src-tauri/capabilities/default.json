@@ -4,10 +4,11 @@
   "description": "Capability for the main Host GUI window",
   "windows": ["main", "momoka-browser"],
   "remote": {
-    "urls": ["http://127.0.0.1:*"]
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
   },
   "permissions": [
     "core:default",
+    "core:event:default",
     "allow-momoka-commands",
     "core:webview:allow-create-webview",
     "core:webview:allow-create-webview-window",

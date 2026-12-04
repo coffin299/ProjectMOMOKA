@@ -45,6 +45,7 @@ try:
         normalize_search_source,
         split_prefix_play_text,
         youtube_pipe_use_cookies,
+        youtube_alternate_pipe_clients,
     )
     from MOMOKA.music.error.errors import MusicCogExceptionHandler
     from MOMOKA.music.plugins.audio_mixer import AudioMixer, MusicAudioSource
@@ -77,6 +78,7 @@ except ImportError as e:
     normalize_search_source = None
     split_prefix_play_text = None
     youtube_pipe_use_cookies = None
+    youtube_alternate_pipe_clients = None
     MusicCogExceptionHandler = None
     AudioMixer = None
     MusicAudioSource = None
@@ -2059,10 +2061,28 @@ class MusicCog(commands.Cog, name="music_cog"):
 
         # パイプ / ensure_stream で使う player_client 列を決める
         pipe_clients = None
-        # フォールバック client 指定がある場合
-        if use_fallback_clients and YOUTUBE_PLAYER_CLIENT_FALLBACK:
-            # 代替クライアント列を使う
-            pipe_clients = list(YOUTUBE_PLAYER_CLIENT_FALLBACK)
+        # YouTube か（パイプ失敗リトライで ensure 省略や client 切替に使う）
+        track_is_youtube = bool(
+            is_youtube_media_url is not None
+            and is_youtube_media_url(getattr(track_to_play, "url", "") or "")
+        )
+        # フォールバック時は「直前に失敗した client」以外を選ぶ
+        if use_fallback_clients and track_is_youtube:
+            # 失敗済み client（extract 成功ヒント）を控える
+            failed_clients = getattr(track_to_play, "pipe_player_clients", None)
+            if youtube_alternate_pipe_clients is not None:
+                # 未使用 client を単一指定で返す
+                pipe_clients = youtube_alternate_pipe_clients(failed_clients)
+            elif YOUTUBE_PLAYER_CLIENT_FALLBACK:
+                # ヘルパー欠落時は静的 FALLBACK へ落とす
+                pipe_clients = list(YOUTUBE_PLAYER_CLIENT_FALLBACK)
+            # どの client で再試行するかを残す
+            logger.info(
+                "Guild %s: YouTube pipe fallback clients=%s (failed=%s)",
+                guild_id,
+                pipe_clients,
+                failed_clients,
+            )
 
         try:
             is_local_file = False
@@ -2073,22 +2093,25 @@ class MusicCog(commands.Cog, name="music_cog"):
                     pass
 
             if not is_local_file:
-                # ensure_stream 用オプション（フォールバック時は client を上書き）
-                ensure_opts = None
-                if use_fallback_clients and COMMON_YTDL_OPTS and pipe_clients:
-                    # 共通オプションをコピーする
-                    ensure_opts = COMMON_YTDL_OPTS.copy()
-                    # 代替 player_client を注入する
-                    ensure_opts["extractor_args"] = {
-                        "youtube": {"player_client": list(pipe_clients)}
-                    }
-                updated_track = await ensure_stream(track_to_play, ytdl_opts_override=ensure_opts)
-                if not updated_track or not updated_track.stream_url:
-                    raise RuntimeError(f"'{track_to_play.title}' の有効なストリームURLを取得できませんでした。")
-                # ストリームURLを最新値へ更新する
-                track_to_play.stream_url = updated_track.stream_url
-                # FFmpeg が CDN へアクセスできるよう HTTP ヘッダー（Cookie 含む）も同期する
-                track_to_play.http_headers = updated_track.http_headers
+                # YouTube のパイプ失敗リトライは CLI が再抽出するため、
+                # ensure_stream（Deno 含む）をもう一度回さずメモリを節約する
+                skip_ensure_for_pipe_retry = bool(
+                    use_fallback_clients and track_is_youtube
+                )
+                if not skip_ensure_for_pipe_retry:
+                    # ensure_stream 用オプション（通常再生）
+                    ensure_opts = None
+                    updated_track = await ensure_stream(
+                        track_to_play, ytdl_opts_override=ensure_opts
+                    )
+                    if not updated_track or not updated_track.stream_url:
+                        raise RuntimeError(
+                            f"'{track_to_play.title}' の有効なストリームURLを取得できませんでした。"
+                        )
+                    # ストリームURLを最新値へ更新する
+                    track_to_play.stream_url = updated_track.stream_url
+                    # FFmpeg が CDN へアクセスできるよう HTTP ヘッダー（Cookie 含む）も同期する
+                    track_to_play.http_headers = updated_track.http_headers
 
             ffmpeg_before_opts = self.ffmpeg_before_options
             if seek_seconds > 0:
@@ -2096,9 +2119,29 @@ class MusicCog(commands.Cog, name="music_cog"):
                 # （YouTube パイプは MusicAudioSource 内で --download-sections を使う）
                 ffmpeg_before_opts = f"-ss {seek_seconds} {ffmpeg_before_opts}"
 
-            # ensure_stream で実際に成功した player_client 列を最優先で使う
-            # （抽出は通るのにパイプ CLI だけ format 全滅する不整合を防ぐ）
-            resolved_clients = getattr(track_to_play, "pipe_player_clients", None) or pipe_clients
+            # フォールバック時は失敗 client に引き戻さず、代替 client を強制する
+            if use_fallback_clients and pipe_clients:
+                # パイプ CLI だけ client を切り替える
+                resolved_clients = list(pipe_clients)
+            else:
+                # 通常は ensure_stream で成功した player_client 列を最優先で使う
+                resolved_clients = (
+                    getattr(track_to_play, "pipe_player_clients", None) or pipe_clients
+                )
+
+            # cookie: 初回は extract 成功ヒントを優先し、再試行だけ強制オン
+            if use_fallback_clients and youtube_pipe_use_cookies is not None:
+                # bot / 403 再試行では cookie を必ず載せる
+                resolved_pipe_cookies = youtube_pipe_use_cookies(retry=True)
+            elif getattr(track_to_play, "pipe_use_cookies", None) is not None:
+                # extract が成功した cookie 有無をパイプへ引き継ぐ
+                resolved_pipe_cookies = bool(track_to_play.pipe_use_cookies)
+            elif youtube_pipe_use_cookies is not None:
+                # ヒントが無いときだけ従来の既定（PO Token 有無）に従う
+                resolved_pipe_cookies = youtube_pipe_use_cookies(retry=False)
+            else:
+                # ラッパー未ロード時は未指定
+                resolved_pipe_cookies = None
 
             # YouTube は yt-dlp パイプ再生（googlevideo 直読みは 403 になる）
             source = MusicAudioSource(
@@ -2109,11 +2152,7 @@ class MusicCog(commands.Cog, name="music_cog"):
                 http_headers=getattr(track_to_play, "http_headers", None),
                 player_clients=resolved_clients,
                 pipe_format=getattr(track_to_play, "pipe_format", None),
-                pipe_use_cookies=(
-                    youtube_pipe_use_cookies(retry=use_fallback_clients)
-                    if youtube_pipe_use_cookies is not None
-                    else getattr(track_to_play, "pipe_use_cookies", None)
-                ),
+                pipe_use_cookies=resolved_pipe_cookies,
                 # 総時間を渡し、途中切断を「正常終了」と誤認しないようにする
                 expected_duration=getattr(track_to_play, "duration", None),
                 # 途中再開オフセット（パイプは sections、直読みは -ss）

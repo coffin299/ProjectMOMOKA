@@ -23,18 +23,37 @@ const NICO_AUTH: &[&str] = &["user_session"];
 
 /// ドメイン許可（YouTube / Google 系）
 pub fn yt_domain_ok(domain: &str) -> bool {
+    // 日本向けログインでよく出る google.co.jp も含める
+    if google_login_host_ok(domain) {
+        return true;
+    }
     host_in(
         domain,
         &[
             "youtube.com",
             "youtu.be",
-            "google.com",
+            "youtube.co.jp",
             "gstatic.com",
             "googleusercontent.com",
             "ggpht.com",
             "recaptcha.net",
         ],
     )
+}
+
+/// Google アカウント系ホスト（国別 TLD 含む）を許可する。
+pub fn google_login_host_ok(domain: &str) -> bool {
+    let host = domain.trim_start_matches('.').to_ascii_lowercase();
+    // 通常の google.com / accounts.google.com
+    if host == "google.com" || host.ends_with(".google.com") {
+        return true;
+    }
+    // 日本など国別ドメイン（accounts.google.co.jp 等）
+    if host == "google.co.jp" || host.ends_with(".google.co.jp") {
+        return true;
+    }
+    // その他 accounts.google.* / www.google.*
+    host.starts_with("accounts.google.") || host.starts_with("www.google.")
 }
 
 /// ドメイン許可（ニコニコ）

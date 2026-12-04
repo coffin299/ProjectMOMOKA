@@ -18,7 +18,7 @@ Tauri は **シェル + Web タブ**専用。メトリクス / ログは Host AP
 1. FastAPI が `gui-tauri/build` を `http://127.0.0.1:<port>/` で配信
 2. Tauri 起動時にメイン WebView を `http://127.0.0.1:<port>/?t=<token>` へ navigate
 3. フロントは `fetch(/host-gui/api/snapshot)` と `EventSource(/logs/stream?token=)` を使用
-4. YouTube / ニコニコ WebView・cookie だけ Tauri IPC
+4. YouTube / ニコニコ WebView・cookie だけ Tauri IPC（自動保存＋手動「cookie 保存」ボタン）
 
 接続情報は従来どおり env / CLI / conn JSON。`MOMOKA_PARENT_PID` + Job Object + API watchdog で孤児 GUI を防ぎます。
 

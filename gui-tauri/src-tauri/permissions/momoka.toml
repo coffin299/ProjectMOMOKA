@@ -15,4 +15,5 @@ commands.allow = [
   "browser_go_back",
   "browser_go_forward",
   "browser_get_url",
+  "browser_export_cookies",
 ]
