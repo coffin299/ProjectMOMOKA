@@ -398,7 +398,7 @@ music:
 | `/seek` `/volume` `/queue` `/shuffle` `/clear` `/remove` `/nowplaying` `/loop` | キュー・音量など |
 | `/hotreload_yt_cookies` | YouTube cookie 再読込（Bot 運用者のみ。`admin_user_ids` または `support.developer_user_id`） |
 
-YouTube cookie はプロジェクト直下の `youtube_cookies.txt`（または `youtube_cookie.txt` / `music.youtube_cookie_file`）を原本とし、**起動時に非空なら自動ロード**して `data/youtube_cookies.runtime.txt` へコピーします（原本の書き戻し破壊を防ぐ）。起動後にファイルを置き直したとき用に `/hotreload_yt_cookies`（Bot 運用者のみ）もあります。ログに `Sign in to confirm you're not a bot` が出る場合は cookie の期限切れが多いので、Host GUI の Web タブで YouTube にログインし「YT cookie 保存」→ 必要なら `/hotreload_yt_cookies` してください。
+YouTube cookie はプロジェクト直下の `youtube_cookies.txt`（または `youtube_cookie.txt` / `music.youtube_cookie_file`）を原本とし、**起動時に非空なら自動ロード**して `data/youtube_cookies.runtime.txt` へコピーします（原本の書き戻し破壊を防ぐ）。Host GUI では Web タブで一度ログインすれば、`music.youtube_account.reload_minutes`（既定 60・下限 15）ごとに `youtube.com/robots.txt` 経由で cookie を自動再取得します（表示中は URL を奪わない）。手動は「YT cookie 保存」または `/hotreload_yt_cookies`。ログに `Sign in to confirm you're not a bot` や `cookies are no longer valid` が出る場合は Web タブで再ログインしてください。
 
 Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル、Progress はインラインコード1行（`バー 時間 / 総時間`）。位置は実 PCM フレーム基準。再生開始前に実音フレームをプライムしてから Discord へ流す（起動無音で数秒ズレるのを防止）。Pause / Skip / Stop（Confirm/Cancel）/ Loop / QLoop / QShuffle（待ちキューは Queue 差し替えなしの in-place シャッフル）。次曲があるときだけ下部にキュー（最大5曲＋ページング）を表示。URL 指定の `/play` は停止パネルに履歴 URL を残す。キュー終了・停止・切断時は再生中と同型レイアウトのまま見出しを `Queue Finished` / `Playback Stopped` / `Playback Ended` に差し替え、最後に流した曲のタイトル（URLリンク）・チャンネル名・サムネ・Requested By を維持し、パネル最下部のエラー表示欄（コードブロック）に短いステータスを出し、操作ボタンはグレーアウト（`Buy me a coffee...` の寄付リンクのみ有効）。
 プレイリスト取得上限は `music.max_playlist_items`（既定 10000）。

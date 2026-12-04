@@ -24,12 +24,14 @@ music:
   # 再読込: 運用者向け /hotreload_yt_cookies
   youtube_cookie_file: youtube_cookies.txt
   # ホスト GUI の Web タブ用。空なら自動入力しない（タブで手動ログインできる）。
-  # cookie の変化はタブ側が保存する。reload_minutes ごとに YouTube を読み直す。
+  # 一度 Web タブでログインすればプロファイルが残り、reload_minutes ごとに
+  # youtube.com/robots.txt へ寄せて cookie を自動再取得する（yt-dlp wiki 推奨）。
+  # Web タブ表示中は URL を奪わず、非表示時のみ robots.txt へ遷移する。
   # password に記号があるときは引用符で囲む。実値は music_config.yaml に書く（default は空のまま）。
   youtube_account:
     email: ''
     password: ''
-    # Web タブの YouTube を読み直す間隔（分）
+    # 定期 cookie 再取得間隔（分）。下限 15 / 上限 1440
     reload_minutes: 60
   # ニコニコ動画ログイン（任意。プレミアム／制限コンテンツ用）
   # Web タブの「ニコニコ」でこのアカウントを自動入力する。空なら手動ログイン。

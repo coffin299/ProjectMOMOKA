@@ -17,6 +17,8 @@ use url::Url;
 
 const YOUTUBE: &str = "https://www.youtube.com/";
 const NICONICO: &str = "https://www.nicovideo.jp/";
+/// yt-dlp wiki 推奨: ログイン後に robots.txt へ寄せてから cookie を取る
+const YOUTUBE_ROBOTS: &str = "https://www.youtube.com/robots.txt";
 const BROWSER_LABEL: &str = "momoka-browser";
 
 /// フロントから渡す表示領域
@@ -27,6 +29,14 @@ pub struct BrowserBounds {
     pub width: f64,
     pub height: f64,
 }
+
+/// 非表示 cookie 用ブラウザの仮 bounds
+const COOKIE_BROWSER_BOUNDS: BrowserBounds = BrowserBounds {
+    x: 0.0,
+    y: 0.0,
+    width: 960.0,
+    height: 720.0,
+};
 
 /// Cloudflare challenge などログイン確認ホスト
 fn login_challenge_ok(domain: &str) -> bool {
@@ -385,27 +395,81 @@ pub async fn load_yt_login(state: &AppState) {
     }
 }
 
-/// 定期 reload + cookie 再送。
+/// cookie 採取用にブラウザ WebView を（未作成なら非表示で）用意する。
+pub fn ensure_cookie_browser(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    // 既存ならそのまま使う（表示状態は変えない）
+    if app.get_webview_window(BROWSER_LABEL).is_some() {
+        state.browser_ready.store(true, Ordering::SeqCst);
+        return Ok(());
+    }
+    // Web タブ未使用でもプロファイルから定期採取できるよう隠して作成する
+    ensure_browser(app, state, &COOKIE_BROWSER_BOUNDS, false)
+}
+
+/// yt-dlp 推奨どおり robots.txt へ寄せてから cookie を Host API へ送る。
+pub async fn harvest_cookies_now(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    quiet_if_logged_out: bool,
+) {
+    // 設定を最新化（間隔変更をループへ反映する入口でも使う）
+    load_yt_login(state).await;
+    // ブラウザが無ければ非表示で起こす
+    if let Err(err) = ensure_cookie_browser(app, state) {
+        eprintln!("cookie browser ensure failed: {err}");
+        let _ = app.emit(
+            "momoka:youtube-cookie-status",
+            json!({
+                "ok": false,
+                "message": format!("cookie 用ブラウザを起動できません: {err}")
+            }),
+        );
+        return;
+    }
+    let visible = state.browser_visible.load(Ordering::SeqCst);
+    // ユーザーが Web タブ操作中なら URL を奪わず、いまのセッションから送る
+    if !visible {
+        if let Some(win) = app.get_webview_window(BROWSER_LABEL) {
+            // robots.txt は JS が少なくセッション回転を抑えやすい（yt-dlp wiki）
+            if let Ok(parsed) = YOUTUBE_ROBOTS.parse::<Url>() {
+                let _ = win.navigate(parsed);
+            }
+            // page_load → schedule_site_export を待つ
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+    }
+    let _ = app.emit("momoka:youtube-reload", ());
+    // 明示 export（page_load と二重でも debounce 世代で後勝ち）
+    if let Err(err) =
+        cookies::export_site_cookies(app, state, "youtube", quiet_if_logged_out).await
+    {
+        eprintln!("periodic youtube cookie export failed: {err}");
+    }
+    if let Err(err) =
+        cookies::export_site_cookies(app, state, "niconico", quiet_if_logged_out).await
+    {
+        eprintln!("periodic niconico cookie export failed: {err}");
+    }
+    if !quiet_if_logged_out {
+        let _ = app.emit(
+            "momoka:youtube-cookie-status",
+            json!({
+                "ok": true,
+                "message": "定期 cookie 採取を実行しました（未ログイン時は保存されません）"
+            }),
+        );
+    }
+}
+
+/// 定期 cookie 採取ループ（music.youtube_account.reload_minutes）。
 pub fn start_yt_reload_loop(app: AppHandle, state: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
         loop {
+            // 毎回設定を読み、下限 15 分を守る
             let minutes = state.yt_login.lock().reload_minutes.max(15);
             tokio::time::sleep(Duration::from_secs(minutes * 60)).await;
-            if let Some(win) = app.get_webview_window(BROWSER_LABEL) {
-                // 表示中でなくても cookie 更新のため reload する
-                if let Ok(url) = win.url() {
-                    let s = url.as_str();
-                    let on_youtube = s.contains("youtube.com");
-                    let on_niconico =
-                        s.contains("nicovideo.jp") && !s.contains("account.nicovideo.jp");
-                    if on_youtube || on_niconico {
-                        let _ = win.navigate(url);
-                    }
-                }
-            }
-            let _ = app.emit("momoka:youtube-reload", ());
-            cookies::schedule_site_export(app.clone(), state.clone(), "youtube");
-            cookies::schedule_site_export(app.clone(), state.clone(), "niconico");
+            // robots.txt 経由で採取（表示中は URL 維持）
+            harvest_cookies_now(&app, &state, true).await;
         }
     });
 }

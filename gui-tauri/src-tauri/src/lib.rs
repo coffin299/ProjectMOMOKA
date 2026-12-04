@@ -157,12 +157,18 @@ pub fn run() {
                 let handle = handle.clone();
                 let state = state.clone();
                 async move {
+                    // 自動入力用アカウントと間隔を読む
                     browser::load_yt_login(&state).await;
+                    // reload_minutes ごとの定期採取を開始
                     browser::start_yt_reload_loop(handle.clone(), state.clone());
-                    // 起動直後に既存ログイン cookie を送る
-                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-                    let _ = cookies::export_site_cookies(&handle, &state, "youtube", true).await;
-                    let _ = cookies::export_site_cookies(&handle, &state, "niconico", true).await;
+                    // メイン窓準備後に cookie 用 WebView を隠して起こす
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    if let Err(err) = browser::ensure_cookie_browser(&handle, &state) {
+                        eprintln!("startup cookie browser: {err}");
+                    }
+                    // robots.txt 経由で初回採取（未ログインなら静かにスキップ）
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    browser::harvest_cookies_now(&handle, &state, true).await;
                 }
             });
             Ok(())
