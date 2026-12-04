@@ -68,12 +68,13 @@ async fn momoka_quit(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<
 }
 
 #[tauri::command]
-fn browser_set_visible(
+async fn browser_set_visible(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     visible: bool,
     bounds: Option<BrowserBounds>,
 ) -> Result<(), String> {
+    // Windows: sync コマンド内の WebView 作成はデッドロックするため async 必須
     browser::set_browser_visible(&app, state.inner(), visible, bounds)
 }
 

@@ -207,7 +207,7 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
    pip install -r requirements.txt
    python main.py
    ```
-   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。  
+   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
    ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
    API は `127.0.0.1` のみ・起動時 Bearer トークン必須（**ギルド管理者向け Web ダッシュボードとは別**。ブラウザ公開しない）。  
    全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記。起動時 GUI は `.log` 末尾 **最大 10000 行** を復元表示（再起動後も履歴維持・Join/Leave 含む）。Clear は画面のみ。  
