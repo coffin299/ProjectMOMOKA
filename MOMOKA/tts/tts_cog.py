@@ -14,6 +14,9 @@ import time
 import uuid
 import logging
 import gc  # ガベージコレクションを追加
+from urllib.parse import urlparse
+from collections import defaultdict
+from typing import Callable
 
 try:
     from MOMOKA.music.music_cog import MusicCog
@@ -38,9 +41,38 @@ from MOMOKA.storage import (
     NS_SPEECH_DICTIONARY,
     NS_SPEECH_SETTINGS,
     NS_TTS_SETTINGS,
+    NS_TTS_AUTOJOIN_CONFIG,
+    NS_TWITCH_USER_CHANNELS,
     resolve_settings_db,
 )
 from MOMOKA.bots.registry import registry
+from MOMOKA.tts.twitch_irc import ChatMessage, TwitchChatClient
+from MOMOKA.tts.twitch_live import TwitchLiveChecker, TwitchLiveError
+from MOMOKA.tts.twitch_speaker import TwitchGuildSpeaker
+
+_TWITCH_LOGIN = re.compile(r"^[a-z0-9_]{1,25}$", re.IGNORECASE)
+
+
+def _parse_twitch_channels(raw: str) -> tuple[str, ...]:
+    """Parse comma/space-separated Twitch URLs or logins into unique logins."""
+    channels: list[str] = []
+    for item in re.split(r"[\s,、]+", raw.strip()):
+        if not item:
+            continue
+        candidate = item
+        if "://" in item or item.lower().startswith(("twitch.tv/", "www.twitch.tv/")):
+            parsed = urlparse(item if "://" in item else "https://" + item)
+            if parsed.netloc.lower() not in {"twitch.tv", "www.twitch.tv", "m.twitch.tv"}:
+                raise ValueError(f"Twitch URLではありません: {item}")
+            candidate = parsed.path.strip("/").split("/", 1)[0]
+        candidate = candidate.lstrip("#").lower()
+        if not _TWITCH_LOGIN.fullmatch(candidate):
+            raise ValueError(f"Twitchチャンネル名が不正です: {item}")
+        if candidate not in channels:
+            channels.append(candidate)
+    if not channels:
+        raise ValueError("Twitch URLまたはチャンネル名を入力してください")
+    return tuple(channels)
 
 
 class TTSCog(commands.Cog, name="tts_cog"):
@@ -149,6 +181,21 @@ class TTSCog(commands.Cog, name="tts_cog"):
         self._dictionary_loaded_ok = False
         self._load_dictionary()
 
+        # Discord user ID -> Twitch login(s), persisted in SettingsDB.
+        self.twitch_user_channels: Dict[int, tuple[str, ...]] = {}
+        self._twitch_users_loaded_ok = False
+        self._load_twitch_users()
+        self.auto_join_on_stream = self._load_tts_autojoin()
+        self._auto_join_paused: Dict[int, set[int]] = {}
+        self._auto_join_wakeup = asyncio.Event()
+        self._live_channels: Optional[set[str]] = None
+        self._live_checker = TwitchLiveChecker(self.session)
+        self._twitch_speakers: Dict[int, TwitchGuildSpeaker] = {}
+        self._twitch_routes: Dict[str, set[int]] = {}
+        self._twitch_client_task: Optional[asyncio.Task] = None
+        self._live_monitor_task: Optional[asyncio.Task] = None
+        self._twitch_channels: frozenset[str] = frozenset()
+
         logging.getLogger(__name__).info(
             "TTSCog loaded (Internal Style-Bert-VITS2 wrapper, AudioMixer enabled)"
         )
@@ -188,6 +235,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
     async def cog_load(self):
         logging.getLogger(__name__).info("TTSCog loaded. Preparing internal synthesizer...")
         await self.fetch_available_models()  # still useful for UI and IDs
+        self._live_monitor_task = asyncio.create_task(
+            self._twitch_live_loop(), name="twitch-tts-live-monitor"
+        )
 
     def purge_user_runtime(self, user_id: int) -> int:
         """メモリ上の auto_join_users から指定ユーザーを除去する。"""
@@ -220,6 +270,19 @@ class TTSCog(commands.Cog, name="tts_cog"):
         self._save_speech_settings()
         # 辞書も同様にガード付き保存
         self._save_dictionary()
+
+        # Stop stream monitoring and IRC before closing the shared HTTP session.
+        tasks = [task for task in (self._live_monitor_task, self._twitch_client_task) if task]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._live_monitor_task = None
+        self._twitch_client_task = None
+        for speaker in list(self._twitch_speakers.values()):
+            await speaker.close()
+        self._twitch_speakers.clear()
+        self._twitch_routes.clear()
         
         # TTS ワーカープロセスを終了してモデルのメモリを解放
         try:
@@ -631,6 +694,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
         if member.id == self.bot.user.id:
+            if before.channel is not None and after.channel is None:
+                await self._remove_twitch_guild(member.guild.id)
+                self._auto_join_wakeup.set()
             # VC から抜けたら読み上げを規定の無効へ戻す。移動だけでは消さない
             if before.channel is not None and after.channel is None:
                 # セッション中の有効化を解除する
@@ -639,6 +705,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
             return
 
         guild = member.guild
+        if before.channel != after.channel and member.id in self.twitch_user_channels:
+            self._auto_join_wakeup.set()
         guild_settings = self._get_guild_speech_settings(guild.id)
         voice_client = guild.voice_client
 
@@ -693,7 +761,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
             self._save_speech_settings(guild.id)
             return
 
-    tts_group = app_commands.Group(name="tts", description="TTS-related commands.")
+    tts_group = app_commands.Group(
+        name="tts", description="TTS-related commands.", guild_only=True
+    )
 
     @tts_group.command(name="volume", description="Set TTS volume (0-200%).")
     @app_commands.describe(volume="Volume (integer from 0 to 200).")
@@ -745,11 +815,149 @@ class TTSCog(commands.Cog, name="tts_cog"):
         # 退出時に消すため、今の有効化も保存する
         self._save_speech_settings(interaction.guild.id)
         # チャンネル読み上げは VC 在籍中だけ。/say は同じ接続のミキサーに重ねる
+        linked = await self._add_twitch_listener(interaction.guild.id, interaction.user.id)
+        self._auto_join_paused.setdefault(interaction.guild.id, set()).discard(interaction.user.id)
+        self._auto_join_wakeup.set()
+        detail = (
+            " Twitchコメント読み上げも開始します。"
+            if linked else " Twitch未連携のため、Discordチャンネル読み上げのみ有効です。"
+        )
         await interaction.response.send_message(
             f"🔊 {channel.mention} に接続しました。"
             "このチャンネルの読み上げを、VC を出るまで有効にします。"
-            "音楽再生中は同じミキサーに重ねます。"
+            "音楽再生中は同じミキサーに重ねます。" + detail
         )
+
+    @app_commands.command(
+        name="tts_setting",
+        description="Link your Discord account to your Twitch channel(s).",
+    )
+    @app_commands.describe(twitch="Twitch URL or channel name; comma-separated for multiple channels.")
+    async def tts_setting(self, interaction: discord.Interaction, twitch: str):
+        try:
+            channels = _parse_twitch_channels(twitch)
+        except ValueError as exc:
+            return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+        old = self.twitch_user_channels.get(interaction.user.id)
+        self.twitch_user_channels[interaction.user.id] = channels
+        try:
+            await self._save_twitch_users()
+        except Exception as exc:
+            if old is None:
+                self.twitch_user_channels.pop(interaction.user.id, None)
+            else:
+                self.twitch_user_channels[interaction.user.id] = old
+            logging.getLogger(__name__).exception("Failed to save Twitch account link")
+            return await interaction.followup.send(f"❌ DB保存に失敗しました: {exc}")
+        # Update an active session immediately without waiting for a restart.
+        for speaker in self._twitch_speakers.values():
+            if interaction.user.id in speaker.listeners:
+                speaker.add_listener(interaction.user.id, channels)
+        await self._refresh_twitch_routes()
+        self._auto_join_wakeup.set()
+        links = ", ".join(f"`#{channel}`" for channel in channels)
+        await interaction.followup.send(
+            f"✅ DiscordアカウントとTwitchを連携してDBに保存しました: {links}\n"
+            "配信を開始してVCに入ると、読み上げへ自動参加します。"
+        )
+
+    @tts_group.command(name="autojoin", description="Show or change auto-join when your Twitch stream starts.")
+    @app_commands.describe(enabled="true to enable; false to disable. Leave empty to show the current setting.")
+    async def tts_autojoin(self, interaction: discord.Interaction, enabled: Optional[bool] = None):
+        if enabled is None:
+            state = "ON" if self.auto_join_on_stream else "OFF"
+            return await interaction.response.send_message(
+                f"配信開始時のVC自動参加は **{state}** です。", ephemeral=True
+            )
+        if not interaction.user.guild_permissions.manage_guild:
+            return await interaction.response.send_message(
+                "自動参加設定の変更はサーバー管理者のみ行えます。", ephemeral=True
+            )
+        try:
+            await self._save_tts_autojoin(enabled)
+        except Exception as exc:
+            logging.getLogger(__name__).exception("Failed to save Twitch auto-join setting")
+            return await interaction.response.send_message(f"❌ DB保存に失敗しました: {exc}", ephemeral=True)
+        self.auto_join_on_stream = enabled
+        self._auto_join_wakeup.set()
+        state = "ON" if enabled else "OFF"
+        await interaction.response.send_message(
+            f"配信開始時のVC自動参加を **{state}** にしました（Bot全体）。"
+        )
+
+    @tts_group.command(name="stop", description="Stop one linked Twitch read-aloud in this server.")
+    @app_commands.describe(user="Whose Twitch read-aloud to stop; defaults to you.")
+    async def tts_stop(self, interaction: discord.Interaction, user: Optional[discord.Member] = None):
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.response.send_message("サーバー内で実行してください。", ephemeral=True)
+        target = user or interaction.user
+        if target.id != interaction.user.id and not interaction.user.guild_permissions.manage_guild:
+            return await interaction.response.send_message("他の人の読み上げを止める権限がありません。", ephemeral=True)
+        removed = await self._remove_twitch_listener(guild.id, target.id)
+        if not removed:
+            return await interaction.response.send_message("その人のTwitchコメントは読み上げていません。", ephemeral=True)
+        self._auto_join_paused.setdefault(guild.id, set()).add(target.id)
+        speaker = self._twitch_speakers.get(guild.id)
+        if speaker is None:
+            self._disable_speech_readout(guild.id)
+            if guild.voice_client:
+                if self._music_occupies_voice(guild.id):
+                    await self._remove_tts_sources_only(guild.id)
+                else:
+                    await guild.voice_client.disconnect()
+        await interaction.response.send_message(f"⏹ {target.mention} のTwitch読み上げを停止しました。")
+
+    @tts_group.command(name="leave", description="Stop all Twitch read-alouds and leave the voice channel.")
+    async def tts_leave(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.response.send_message("サーバー内で実行してください。", ephemeral=True)
+        speaker = self._twitch_speakers.get(guild.id)
+        if speaker is not None:
+            self._auto_join_paused.setdefault(guild.id, set()).update(speaker.listeners)
+        removed, _ = await self._remove_twitch_guild(guild.id)
+        self._disable_speech_readout(guild.id)
+        if guild.voice_client:
+            if self._music_occupies_voice(guild.id):
+                await self._remove_tts_sources_only(guild.id)
+            else:
+                await guild.voice_client.disconnect()
+        await interaction.response.send_message(
+            "👋 Twitch読み上げを停止してVCから退出しました。" if removed
+            else "👋 VCから退出しました。"
+        )
+
+    @tts_group.command(name="status", description="Show Twitch read-aloud status in this server.")
+    async def tts_status(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        speaker = self._twitch_speakers.get(guild.id) if guild else None
+        if speaker is None:
+            return await interaction.response.send_message("Twitch読み上げは停止中です。", ephemeral=True)
+        lines = [f"VC: {guild.voice_client.channel.mention if guild.voice_client else '未接続'}",
+                 f"待機中: {speaker.queue_size}件"]
+        for user_id, channels in speaker.listeners.items():
+            lines.append(f"・<@{user_id}> " + ", ".join(f"`#{c}`" for c in channels))
+        await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+    @tts_group.command(name="skip", description="Stop current Twitch TTS and discard its queued messages.")
+    async def tts_skip(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        speaker = self._twitch_speakers.get(guild.id) if guild else None
+        if speaker is None:
+            return await interaction.response.send_message("Twitch読み上げは停止中です。", ephemeral=True)
+        discarded = speaker.clear()
+        voice = guild.voice_client if guild else None
+        music_cog = self.bot.get_cog(_MUSIC_COG_NAME)
+        music_state = music_cog.get_existing_guild_state(guild.id) if music_cog and hasattr(music_cog, "get_existing_guild_state") else None
+        if music_state and music_state.mixer:
+            for name in music_state.mixer.get_source_names():
+                if name.startswith("tts_"):
+                    await music_state.mixer.remove_source(name)
+        elif voice and voice.is_playing() and isinstance(voice.source, (TTSAudioSource, discord.PCMVolumeTransformer)):
+            voice.stop()
+        await interaction.response.send_message(f"⏭ 読み上げをスキップしました（待機 {discarded} 件破棄）。")
 
     speech_group = app_commands.Group(name="speech", description="Text channel read-aloud commands.")
 
@@ -891,6 +1099,250 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     def _get_tts_lock(self, guild_id: int) -> asyncio.Lock:
         return self.tts_locks.setdefault(guild_id, asyncio.Lock())
+
+    def _load_twitch_users(self) -> None:
+        """Load Discord-user-to-Twitch links without overwriting a broken store."""
+        try:
+            data = self.settings_db.load(NS_TWITCH_USER_CHANNELS)
+            if data is None:
+                self._twitch_users_loaded_ok = True
+                return
+            if not isinstance(data, dict):
+                return
+            loaded: dict[int, tuple[str, ...]] = {}
+            for raw_user_id, raw_channels in data.items():
+                try:
+                    user_id = int(raw_user_id)
+                    values = raw_channels if isinstance(raw_channels, list) else [raw_channels]
+                    channels = tuple(dict.fromkeys(
+                        str(value).strip().lower().lstrip("#")
+                        for value in values
+                        if isinstance(value, str) and _TWITCH_LOGIN.fullmatch(str(value).strip().lower().lstrip("#"))
+                    ))
+                except (TypeError, ValueError):
+                    continue
+                if channels:
+                    loaded[user_id] = channels
+            self.twitch_user_channels = loaded
+            self._twitch_users_loaded_ok = True
+        except Exception:
+            logging.getLogger(__name__).exception("Could not load Twitch account links")
+
+    def _load_tts_autojoin(self) -> bool:
+        try:
+            data = self.settings_db.load(NS_TTS_AUTOJOIN_CONFIG)
+            if data is None:
+                return True
+            if isinstance(data, dict) and isinstance(data.get("enabled"), bool):
+                return data["enabled"]
+        except Exception:
+            logging.getLogger(__name__).exception("Could not load Twitch TTS auto-join setting")
+        return True
+
+    async def _save_twitch_users(self) -> None:
+        if not self._twitch_users_loaded_ok:
+            raise RuntimeError("Twitch account links could not be loaded; refusing to overwrite them")
+        data = {str(user_id): list(channels)
+                for user_id, channels in self.twitch_user_channels.items()}
+        await asyncio.to_thread(self.settings_db.save, NS_TWITCH_USER_CHANNELS, data)
+
+    async def _save_tts_autojoin(self, enabled: bool) -> None:
+        await asyncio.to_thread(
+            self.settings_db.save, NS_TTS_AUTOJOIN_CONFIG, {"enabled": bool(enabled)}
+        )
+
+    def _speaker_for_guild(self, guild_id: int) -> TwitchGuildSpeaker:
+        speaker = self._twitch_speakers.get(guild_id)
+        if speaker is None:
+            def get_voice_client():
+                guild = self.bot.get_guild(guild_id)
+                return guild.voice_client if guild is not None else None
+            speaker = TwitchGuildSpeaker(
+                guild_id, get_voice_client,
+                lambda text: self._speak_twitch_text(guild_id, text),
+            )
+            self._twitch_speakers[guild_id] = speaker
+        return speaker
+
+    async def _add_twitch_listener(self, guild_id: int, user_id: int) -> bool:
+        channels = self.twitch_user_channels.get(user_id)
+        if not channels:
+            return False
+        self._speaker_for_guild(guild_id).add_listener(user_id, channels)
+        await self._refresh_twitch_routes()
+        return True
+
+    async def _remove_twitch_listener(self, guild_id: int, user_id: int) -> bool:
+        speaker = self._twitch_speakers.get(guild_id)
+        if speaker is None or not speaker.remove_listener(user_id):
+            return False
+        if not speaker.listeners:
+            await speaker.close()
+            self._twitch_speakers.pop(guild_id, None)
+        await self._refresh_twitch_routes()
+        return True
+
+    async def _remove_twitch_guild(self, guild_id: int) -> tuple[int, Optional[TwitchGuildSpeaker]]:
+        speaker = self._twitch_speakers.pop(guild_id, None)
+        if speaker is None:
+            return 0, None
+        user_ids = list(speaker.listeners)
+        await speaker.close()
+        await self._refresh_twitch_routes()
+        return len(user_ids), speaker
+
+    async def _refresh_twitch_routes(self) -> None:
+        routes: dict[str, set[int]] = defaultdict(set)
+        for guild_id, speaker in self._twitch_speakers.items():
+            for channel in speaker.channels:
+                routes[channel].add(guild_id)
+        channels = frozenset(routes)
+        task = self._twitch_client_task
+        if task is not None and not task.done() and channels == self._twitch_channels:
+            self._twitch_routes = dict(routes)
+            return
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self._twitch_routes = dict(routes)
+        self._twitch_channels = channels
+        self._twitch_client_task = None
+        if channels:
+            client = TwitchChatClient(sorted(channels), self._on_twitch_message)
+            self._twitch_client_task = asyncio.create_task(
+                client.run_forever(), name="twitch-chat-irc"
+            )
+
+    def _on_twitch_message(self, message: ChatMessage) -> None:
+        for guild_id in tuple(self._twitch_routes.get(message.channel, ())):
+            speaker = self._twitch_speakers.get(guild_id)
+            if speaker is not None:
+                speaker.handle_chat(message)
+
+    async def _speak_twitch_text(self, guild_id: int, text: str) -> None:
+        guild = self.bot.get_guild(guild_id)
+        if guild is None or guild.voice_client is None or not guild.voice_client.is_connected():
+            return
+        voice = guild.voice_client
+        channel_settings = self._get_channel_settings(voice.channel.id)
+        guild_settings = self._get_guild_speech_settings(guild_id)
+        loop = asyncio.get_running_loop()
+        finished: asyncio.Future[None] = loop.create_future()
+
+        def on_cleanup() -> None:
+            def resolve() -> None:
+                if not finished.done():
+                    finished.set_result(None)
+            loop.call_soon_threadsafe(resolve)
+
+        async with self._get_tts_lock(guild_id):
+            started = await self._handle_say_logic(
+                guild, text, channel_settings["model_id"], channel_settings["style"],
+                channel_settings["style_weight"], channel_settings["speed"],
+                guild_settings.get("volume", self.default_volume),
+                on_completed=on_cleanup,
+            )
+            if started:
+                try:
+                    await asyncio.wait_for(finished, timeout=120)
+                except asyncio.TimeoutError:
+                    logging.getLogger(__name__).warning(
+                        "Twitch TTS playback completion timed out (guild=%s)", guild_id
+                    )
+        if not finished.done():
+            finished.cancel()
+
+    async def _twitch_live_loop(self) -> None:
+        while True:
+            self._auto_join_wakeup.clear()
+            try:
+                await self._auto_join_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).exception("Twitch auto-join check failed")
+            try:
+                await asyncio.wait_for(self._auto_join_wakeup.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                pass
+
+    async def _auto_join_tick(self) -> None:
+        if not self.auto_join_on_stream:
+            self._live_channels = None
+            return
+        logins = sorted({channel for channels in self.twitch_user_channels.values()
+                         for channel in channels})
+        if not logins:
+            self._live_channels = None
+            return
+        try:
+            live = await self._live_checker.live_logins(logins)
+        except TwitchLiveError as exc:
+            # A failed status query must preserve the last known state.
+            logging.getLogger(__name__).warning("Could not query Twitch live status: %s", exc)
+            return
+        newly_live = live if self._live_channels is None else live - self._live_channels
+        self._live_channels = live
+        for guild in tuple(self.bot.guilds):
+            if guild.unavailable:
+                continue
+            await self._auto_join_guild(guild, live, newly_live)
+
+    async def _auto_join_guild(
+        self, guild: discord.Guild, live: set[str], newly_live: set[str]
+    ) -> None:
+        registered = self.twitch_user_channels
+        paused = self._auto_join_paused.setdefault(guild.id, set())
+        in_voice = {user_id for channel in guild.voice_channels for user_id in channel.voice_states}
+        for user_id in tuple(paused):
+            channels = registered.get(user_id, ())
+            if user_id not in in_voice or not any(channel in live for channel in channels):
+                paused.discard(user_id)
+
+        groups: list[tuple[discord.VoiceChannel, tuple[int, ...]]] = []
+        for channel in guild.voice_channels:
+            members = tuple(user_id for user_id in channel.voice_states
+                            if user_id in registered and user_id not in paused)
+            if members and any(
+                twitch in live for user_id in members for twitch in registered[user_id]
+            ):
+                groups.append((channel, members))
+        vc = self._active_voice_client(guild)
+        if vc is not None:
+            groups = [group for group in groups if vc.channel and group[0].id == vc.channel.id]
+        elif groups:
+            fresh = [group for group in groups if any(
+                twitch in newly_live for user_id in group[1] for twitch in registered[user_id]
+            )]
+            groups = sorted(fresh or groups, key=lambda group: (-len(group[1]), group[0].id))
+        if not groups:
+            return
+        channel, member_ids = groups[0]
+        speaker = self._twitch_speakers.get(guild.id)
+        candidates = tuple(user_id for user_id in member_ids
+                           if speaker is None or user_id not in speaker.listeners)
+        if not candidates:
+            return
+        if vc is None:
+            error = await self._connect_tts_voice(guild, channel)
+            if error:
+                logging.getLogger(__name__).warning("Twitch auto-join skipped: %s", error)
+                return
+        speaker = self._speaker_for_guild(guild.id)
+        names: list[str] = []
+        for user_id in candidates:
+            speaker.add_listener(user_id, registered[user_id])
+            member = guild.get_member(user_id)
+            name = member.display_name if member else registered[user_id][0]
+            name = re.sub(r"<a?:[^:]{1,32}:\d+>", "", name)
+            name = re.sub("[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF]", "", name)
+            name = re.sub(r"\s+", " ", name).strip().removesuffix("さん") or registered[user_id][0]
+            names.append(name[:40])
+        speaker.enqueue_announcement(
+            "と".join(f"{name}さん" for name in names)
+            + "のツイッチコメント読み上げを開始しました"
+        )
+        await self._refresh_twitch_routes()
 
     def _load_dictionary(self):
         # 毎回ロード前に未成功扱いへ戻す
@@ -1074,7 +1526,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
         embed = discord.Embed(title=f"🔍 検索結果: {query}", description=description, color=discord.Color.blue())
         await interaction.response.send_message(embed=embed)
 
-    async def _handle_say_logic(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None) -> bool:
+    async def _handle_say_logic(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """TTS音声の再生を制御するメインロジック。音楽再生中はミキサーでオーバーレイする。"""
         voice_client = guild.voice_client
         # ボイス接続がなければ再生不可
@@ -1098,10 +1550,16 @@ class TTSCog(commands.Cog, name="tts_cog"):
             music_state.is_playing
             or (music_state.mixer and self._music_mixer_is_live(music_cog, music_state))
         ):
-            return await self._overlay_tts_with_mixer(guild, converted_text, model_id, style, style_weight, speed, volume, interaction)
+            return await self._overlay_tts_with_mixer(
+                guild, converted_text, model_id, style, style_weight, speed, volume,
+                interaction, on_completed,
+            )
 
         # それ以外は直接再生（voice_clientから直接play）
-        return await self._play_tts_directly(guild, converted_text, model_id, style, style_weight, speed, volume, interaction)
+        return await self._play_tts_directly(
+            guild, converted_text, model_id, style, style_weight, speed, volume,
+            interaction, on_completed,
+        )
 
     async def _api_call_to_audio_data(self, text: str, model_id: int, style: str, style_weight: float, speed: float) -> Optional[bytes]:
         # 内製シンセサイザーを優先。失敗時はレガシーHTTP APIにフォールバック
@@ -1142,10 +1600,10 @@ class TTSCog(commands.Cog, name="tts_cog"):
             logging.getLogger(__name__).error("[TTSCog] 音声生成APIリクエストエラー: %s", e)
             return None
 
-    async def _overlay_tts_with_mixer(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None) -> bool:
+    async def _overlay_tts_with_mixer(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None, on_completed: Optional[Callable[[], None]] = None) -> bool:
         music_cog: Optional[MusicCog] = self.bot.get_cog(_MUSIC_COG_NAME)
         if music_cog is None:
-            return await self._play_tts_directly(guild, text, model_id, style, style_weight, speed, volume, interaction)
+            return await self._play_tts_directly(guild, text, model_id, style, style_weight, speed, volume, interaction, on_completed)
         
         wav_data = await self._api_call_to_audio_data(text, model_id, style, style_weight, speed)
         if not wav_data:
@@ -1154,7 +1612,10 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
         try:
             audio_buffer = io.BytesIO(wav_data)
-            tts_source = TTSAudioSource(audio_buffer, text=text, guild_id=guild.id, pipe=True)
+            tts_source = TTSAudioSource(
+                audio_buffer, text=text, guild_id=guild.id,
+                on_cleanup=on_completed, pipe=True,
+            )
             source_name = f"tts_{uuid.uuid4().hex}"
             added = await music_cog.add_overlay_audio_source(
                 guild.id, source_name, tts_source, volume
@@ -1168,7 +1629,12 @@ class TTSCog(commands.Cog, name="tts_cog"):
                 and not guild.voice_client.is_playing()
                 and not guild.voice_client.is_paused()
             ):
-                return self._play_tts_audio_data(guild, text, wav_data, volume)
+                # The rejected mixer source never played. Close it without firing the
+                # completion hook; the direct fallback owns that hook from here.
+                tts_source._on_cleanup = None
+                tts_source.cleanup()
+                return self._play_tts_audio_data(guild, text, wav_data, volume, on_completed)
+            tts_source._on_cleanup = None
             tts_source.cleanup()
             if interaction:
                 await interaction.followup.send("❌ 音声の再生に失敗しました。", ephemeral=True)
@@ -1182,7 +1648,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
             if interaction: await interaction.followup.send("❌ 音声の再生に失敗しました。", ephemeral=True)
             return False
 
-    async def _play_tts_directly(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None) -> bool:
+    async def _play_tts_directly(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """TTS音声をvoice_clientから直接再生する（音楽非再生時）"""
         voice_client = guild.voice_client
         # ボイス接続状態を確認
@@ -1199,9 +1665,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
             if interaction: await interaction.followup.send("❌ 音声生成に失敗しました。", ephemeral=True)
             return False
 
-        return self._play_tts_audio_data(guild, text, wav_data, volume)
+        return self._play_tts_audio_data(guild, text, wav_data, volume, on_completed)
 
-    def _play_tts_audio_data(self, guild: discord.Guild, text: str, wav_data: bytes, volume: float) -> bool:
+    def _play_tts_audio_data(self, guild: discord.Guild, text: str, wav_data: bytes, volume: float, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """Play already-generated WAV data directly without synthesizing it again."""
         voice_client = guild.voice_client
         if (
@@ -1217,7 +1683,10 @@ class TTSCog(commands.Cog, name="tts_cog"):
         try:
             # BytesIOをメモリ効率的に管理
             audio_buffer = io.BytesIO(wav_data)
-            source = TTSAudioSource(audio_buffer, text=text, guild_id=guild.id, pipe=True)
+            source = TTSAudioSource(
+                audio_buffer, text=text, guild_id=guild.id,
+                on_cleanup=on_completed, pipe=True,
+            )
             volume_source = discord.PCMVolumeTransformer(source, volume=volume)
             
             # 再生完了後のクリーンアップコールバック

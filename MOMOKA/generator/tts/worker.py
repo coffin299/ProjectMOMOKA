@@ -96,8 +96,11 @@ def _worker_main(config_json: str) -> int:
         except Exception as exc:  # noqa: BLE001
             logger.error("TTS synthesis failed: %s", exc)
             _write_frame(proto_out, {"ok": False, "error": str(exc), "size": 0})
+            del req
             continue
         _write_frame(proto_out, {"ok": True, "size": len(wav)}, wav)
+        # The Bot owns the returned copy; do not retain the previous utterance in worker RAM.
+        del wav, req
 
     logger.info("TTS worker exiting (pid=%s)", os.getpid())
     return 0

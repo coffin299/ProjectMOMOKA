@@ -16,7 +16,7 @@ tts:
   # 合成は別プロセスで行う。最後の読み上げからこの秒数でそのプロセスを終了し、
   # モデル（日本語 BERT 含む）のメモリを解放する。
   # null = 常駐（アイドル終了なし） / 0 = 毎回終了（遅い） / 正の数 = その秒数で終了
-  model_idle_unload_seconds: 60
+  model_idle_unload_seconds: null
   # 出力サンプルレート（Discord 音声は通常 48000）
   sample_rate: 48000
   # 合成ノイズ（大きいほど抑揚・ゆらぎが増える）

@@ -857,6 +857,45 @@ commands_i18n:
         ru: Входит в голосовой канал для TTS и включает чтение до выхода; при музыке использует общий микшер.
         th: เข้าร่วมช่องเสียงปัจจุบันเพื่อ TTS และเปิดอ่านช่องจนกว่าจะออก หากมีเพลงจะใช้มิกเซอร์เดียวกัน
         id: Gabung ke kanal suara untuk TTS. Baca pesan hingga keluar; gunakan mixer bersama saat musik.
+    tts_setting:
+      description:
+        en: Link your Discord account to one or more Twitch channels.
+        ja: DiscordアカウントとTwitchチャンネルを連携して保存します
+      options:
+        twitch:
+          description:
+            en: Twitch URL or channel name; comma-separated for multiple channels.
+            ja: TwitchのURLまたはチャンネル名。複数はカンマ区切り
+    tts autojoin:
+      description:
+        en: Show or change auto-join when your Twitch stream starts.
+        ja: Twitch配信開始時のVC自動参加を確認・変更します
+      options:
+        enabled:
+          description:
+            en: true to enable; false to disable; omit to show current setting.
+            ja: trueで有効、falseで無効。省略すると現在の設定を表示
+    tts stop:
+      description:
+        en: Stop one linked Twitch read-aloud in this server.
+        ja: このサーバーで指定した人のTwitch読み上げを停止します
+      options:
+        user:
+          description:
+            en: Whose Twitch read-aloud to stop; defaults to you.
+            ja: 読み上げを止める人。省略すると自分
+    tts leave:
+      description:
+        en: Stop all Twitch read-alouds and leave the voice channel.
+        ja: Twitch読み上げをすべて停止してVCから退出します
+    tts status:
+      description:
+        en: Show Twitch read-aloud status in this server.
+        ja: このサーバーのTwitch読み上げ状態を表示します
+    tts skip:
+      description:
+        en: Stop current Twitch TTS and discard its queued messages.
+        ja: 再生中のTwitch読み上げを止め、待機中のコメントを破棄します
     speech:
       description:
         en: Text channel read-aloud commands.

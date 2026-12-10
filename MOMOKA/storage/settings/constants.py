@@ -20,6 +20,10 @@ NS_SPEECH_SETTINGS = "speech_settings"
 NS_SPEECH_DICTIONARY = "speech_dictionary"
 # Twitch 通知のギルド設定 namespace を定義する。
 NS_TWITCH_SETTINGS = "twitch_settings"
+# Discord ユーザー ID と Twitch チャンネルの対応（Bot 全体）。
+NS_TWITCH_USER_CHANNELS = "twitch_user_channels"
+# Bot 全体の配信開始時自動参加設定。
+NS_TTS_AUTOJOIN_CONFIG = "tts_autojoin_config"
 # 地震・津波通知のギルド設定 namespace を定義する。
 NS_EARTHQUAKE_CONFIG = "earthquake_tsunami_notification_config"
 # ホスト全体のログチャンネル namespace を定義する。
@@ -57,5 +61,7 @@ HOST_ONLY_NAMESPACES = frozenset(
         NS_MEDIA_SHARE_ENTRIES,
         NS_RESPONSE_TIMES,
         NS_USER_MEMORIES,
+        NS_TWITCH_USER_CHANNELS,
+        NS_TTS_AUTOJOIN_CONFIG,
     }
 )

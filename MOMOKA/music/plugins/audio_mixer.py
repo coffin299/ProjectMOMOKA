@@ -1209,7 +1209,7 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
 
 class TTSAudioSource(discord.FFmpegPCMAudio):
     """TTS読み上げ用のFFmpegオーディオソース"""
-    def __init__(self, source, *, text: str, guild_id: int, **kwargs):
+    def __init__(self, source, *, text: str, guild_id: int, on_cleanup=None, **kwargs):
         # BytesIOの場合はpipe=Trueを強制
         if isinstance(source, io.BytesIO):
             kwargs['pipe'] = True
@@ -1225,6 +1225,8 @@ class TTSAudioSource(discord.FFmpegPCMAudio):
         self.text = text if len(text) < 30 else text[:27] + "..."
         # ギルドID（ログ用）
         self.guild_id = guild_id
+        self._on_cleanup = on_cleanup
+        self._cleaned = False
 
         try:
             super().__init__(source, **kwargs)
@@ -1252,3 +1254,12 @@ class TTSAudioSource(discord.FFmpegPCMAudio):
                     logger.warning(f"Guild {self.guild_id}: Failed to close TTS buffer: {e}")
                 finally:
                     self._source_buffer = None
+            # TTS queue workers wait for this signal before synthesizing the next utterance.
+            callback = self._on_cleanup
+            self._on_cleanup = None
+            if callback is not None and not self._cleaned:
+                self._cleaned = True
+                try:
+                    callback()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Guild %s: TTS completion callback failed: %s", self.guild_id, e)
