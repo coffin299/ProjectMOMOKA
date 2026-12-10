@@ -24,6 +24,8 @@ from MOMOKA.storage.settings.constants import (
     NS_SPEECH_SETTINGS,
     NS_TTS_SETTINGS,
     NS_TWITCH_SETTINGS,
+    NS_TWITCH_USER_CHANNELS,
+    NS_TTS_AUTOJOIN_CONFIG,
     NS_MEDIA_SHARE_ENTRIES,
     NS_USER_MEMORIES,
     SCHEMA_VERSION,
@@ -187,6 +189,15 @@ class SettingsDB:
                 notification_channel_id INTEGER NOT NULL, last_status TEXT NOT NULL,
                 message TEXT, PRIMARY KEY (guild_id, twitch_user_id)
             );
+            CREATE TABLE IF NOT EXISTS twitch_user_channels (
+                discord_user_id TEXT NOT NULL, channel_login TEXT NOT NULL,
+                channel_index INTEGER NOT NULL,
+                PRIMARY KEY (discord_user_id, channel_login),
+                UNIQUE (discord_user_id, channel_index)
+            );
+            CREATE TABLE IF NOT EXISTS tts_autojoin_config (
+                id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS earthquake_guild_config (
                 guild_id TEXT PRIMARY KEY, eew_channel_id INTEGER,
                 quake_channel_id INTEGER, tsunami_channel_id INTEGER,
@@ -333,6 +344,8 @@ class SettingsDB:
             NS_SPEECH_SETTINGS: self._load_speech_settings,
             NS_SPEECH_DICTIONARY: self._load_speech_dictionary,
             NS_TWITCH_SETTINGS: self._load_twitch,
+            NS_TWITCH_USER_CHANNELS: self._load_twitch_user_channels,
+            NS_TTS_AUTOJOIN_CONFIG: self._load_tts_autojoin_config,
             NS_EARTHQUAKE_CONFIG: self._load_earthquake,
             NS_LOGGING_CHANNELS: self._load_logging_channels,
             NS_RESPONSE_TIMES: self._load_response_times,
@@ -363,6 +376,8 @@ class SettingsDB:
             NS_SPEECH_SETTINGS: self._save_speech_settings,
             NS_SPEECH_DICTIONARY: self._save_speech_dictionary,
             NS_TWITCH_SETTINGS: self._save_twitch,
+            NS_TWITCH_USER_CHANNELS: self._save_twitch_user_channels,
+            NS_TTS_AUTOJOIN_CONFIG: self._save_tts_autojoin_config,
             NS_EARTHQUAKE_CONFIG: self._save_earthquake,
             NS_LOGGING_CHANNELS: self._save_logging_channels,
             NS_RESPONSE_TIMES: self._save_response_times,
@@ -1011,6 +1026,65 @@ class SettingsDB:
     # ------------------------------------------------------------------
     # host-only namespaces
     # ------------------------------------------------------------------
+    @staticmethod
+    def _load_twitch_user_channels(
+        conn: sqlite3.Connection,
+    ) -> Optional[Dict[str, List[str]]]:
+        """Discord user ID → Twitch login list を返す。"""
+        rows = conn.execute(
+            "SELECT discord_user_id, channel_login FROM twitch_user_channels "
+            "ORDER BY discord_user_id, channel_index"
+        ).fetchall()
+        if not rows:
+            return None
+        result: Dict[str, List[str]] = {}
+        for user_id, login in rows:
+            result.setdefault(str(user_id), []).append(str(login))
+        return result
+
+    @staticmethod
+    def _save_twitch_user_channels(conn: sqlite3.Connection, data: Any) -> None:
+        """Twitch連携をDiscordユーザー単位で置換する。"""
+        if not isinstance(data, dict):
+            return
+        for user_id, channels in data.items():
+            uid = str(user_id)
+            conn.execute(
+                "DELETE FROM twitch_user_channels WHERE discord_user_id = ?", (uid,)
+            )
+            if not isinstance(channels, (list, tuple)):
+                continue
+            seen: set[str] = set()
+            for index, channel in enumerate(channels):
+                login = str(channel).strip().lower().lstrip("#")
+                if not login or login in seen:
+                    continue
+                seen.add(login)
+                conn.execute(
+                    "INSERT INTO twitch_user_channels "
+                    "(discord_user_id, channel_login, channel_index) VALUES (?, ?, ?)",
+                    (uid, login, index),
+                )
+
+    @staticmethod
+    def _load_tts_autojoin_config(conn: sqlite3.Connection) -> Optional[Dict[str, bool]]:
+        """Bot全体のTwitch配信開始時自動参加設定を返す。"""
+        row = conn.execute(
+            "SELECT enabled FROM tts_autojoin_config WHERE id = 1"
+        ).fetchone()
+        return {"enabled": bool(row[0])} if row is not None else None
+
+    @staticmethod
+    def _save_tts_autojoin_config(conn: sqlite3.Connection, data: Any) -> None:
+        """Bot全体の自動参加設定を保存する。"""
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return
+        conn.execute(
+            "INSERT INTO tts_autojoin_config (id, enabled) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled",
+            (int(data["enabled"]),),
+        )
+
     @staticmethod
     def _load_logging_channels(conn: sqlite3.Connection) -> Optional[List[int]]:
         """チャンネル ID リストを返す。"""
