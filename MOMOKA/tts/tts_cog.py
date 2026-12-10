@@ -802,12 +802,14 @@ class TTSCog(commands.Cog, name="tts_cog"):
             )
         # 参加先
         channel = interaction.user.voice.channel
+        # VC接続はネットワーク待ちで3秒を超えることがあるため、先に応答を確保する。
+        await interaction.response.defer(thinking=True)
         # 音楽のミキサー接続を奪わずに参加する
         error = await self._connect_tts_voice(interaction.guild, channel)
         # 拒否・失敗は ephemeral
         if error:
             # 接続しない
-            return await interaction.response.send_message(error, ephemeral=True)
+            return await interaction.followup.send(error, ephemeral=True)
         # 規定は無効。参加中だけこのチャンネルの読み上げを上書きで有効にする
         guild_settings = self._get_guild_speech_settings(interaction.guild.id)
         # コマンドを打ったチャンネルを読み上げ対象にする
@@ -822,7 +824,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
             " Twitchコメント読み上げも開始します。"
             if linked else " Twitch未連携のため、Discordチャンネル読み上げのみ有効です。"
         )
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"🔊 {channel.mention} に接続しました。"
             "このチャンネルの読み上げを、VC を出るまで有効にします。"
             "音楽再生中は同じミキサーに重ねます。" + detail
@@ -830,35 +832,56 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     @app_commands.command(
         name="tts_setting",
-        description="Link your Discord account to your Twitch channel(s).",
+        description="Link a Discord user to one or more Twitch channels.",
     )
-    @app_commands.describe(twitch="Twitch URL or channel name; comma-separated for multiple channels.")
-    async def tts_setting(self, interaction: discord.Interaction, twitch: str):
+    @app_commands.describe(
+        user_id="Discord user ID to link.",
+        twitch="Twitch URL or channel name; comma-separated for multiple channels.",
+    )
+    async def tts_setting(
+        self,
+        interaction: discord.Interaction,
+        user_id: str,
+        twitch: str,
+    ):
+        try:
+            target_id = int(user_id.strip().strip("<@!>"))
+            if target_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return await interaction.response.send_message(
+                "❌ DiscordユーザーIDは数値で入力してください。", ephemeral=True
+            )
+        if target_id != interaction.user.id and not interaction.user.guild_permissions.manage_guild:
+            return await interaction.response.send_message(
+                "他のユーザーの連携を設定するにはサーバー管理権限が必要です。",
+                ephemeral=True,
+            )
         try:
             channels = _parse_twitch_channels(twitch)
         except ValueError as exc:
             return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        old = self.twitch_user_channels.get(interaction.user.id)
-        self.twitch_user_channels[interaction.user.id] = channels
+        old = self.twitch_user_channels.get(target_id)
+        self.twitch_user_channels[target_id] = channels
         try:
             await self._save_twitch_users()
         except Exception as exc:
             if old is None:
-                self.twitch_user_channels.pop(interaction.user.id, None)
+                self.twitch_user_channels.pop(target_id, None)
             else:
-                self.twitch_user_channels[interaction.user.id] = old
+                self.twitch_user_channels[target_id] = old
             logging.getLogger(__name__).exception("Failed to save Twitch account link")
             return await interaction.followup.send(f"❌ DB保存に失敗しました: {exc}")
         # Update an active session immediately without waiting for a restart.
         for speaker in self._twitch_speakers.values():
-            if interaction.user.id in speaker.listeners:
-                speaker.add_listener(interaction.user.id, channels)
+            if target_id in speaker.listeners:
+                speaker.add_listener(target_id, channels)
         await self._refresh_twitch_routes()
         self._auto_join_wakeup.set()
         links = ", ".join(f"`#{channel}`" for channel in channels)
         await interaction.followup.send(
-            f"✅ DiscordアカウントとTwitchを連携してDBに保存しました: {links}\n"
+            f"✅ <@{target_id}> とTwitchを連携してDBに保存しました: {links}\n"
             "配信を開始してVCに入ると、読み上げへ自動参加します。"
         )
 

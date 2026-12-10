@@ -859,9 +859,13 @@ commands_i18n:
         id: Gabung ke kanal suara untuk TTS. Baca pesan hingga keluar; gunakan mixer bersama saat musik.
     tts_setting:
       description:
-        en: Link your Discord account to one or more Twitch channels.
-        ja: DiscordアカウントとTwitchチャンネルを連携して保存します
+        en: Link a Discord user to one or more Twitch channels.
+        ja: DiscordユーザーとTwitchチャンネルを連携して保存します
       options:
+        user_id:
+          description:
+            en: Discord user ID to link.
+            ja: Twitchと連携するDiscordユーザーID
         twitch:
           description:
             en: Twitch URL or channel name; comma-separated for multiple channels.

@@ -684,12 +684,19 @@ class Momoka(commands.Bot):
         message: str,
     ) -> None:
         """スラッシュコマンドのエラー応答を重複なく送信する。"""
-        # 初回応答済みなら followup を使い、二重応答エラーを防ぐ
-        if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=True)
+        # 応答期限切れの場合はDiscordがinteraction tokenを破棄している。
+        if interaction.is_expired():
+            logging.debug("Skipping app-command error response: interaction expired")
             return
-        # 未応答なら interaction の初回応答として送信する
-        await interaction.response.send_message(message, ephemeral=True)
+        try:
+            # 初回応答済みなら followup を使い、二重応答エラーを防ぐ。
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+        except discord.NotFound:
+            # 送信直前に期限切れになったケースでは、二次エラーにしない。
+            logging.debug("Skipping app-command error response: interaction not found")
 
     async def on_app_command_error(
         self,

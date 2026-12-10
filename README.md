@@ -91,7 +91,7 @@
 
 ## Twitch Chat Read-aloud / Twitchチャット読み上げ
 
-`/tts_setting twitch:<URL or login>` links the invoking Discord account to one or more Twitch channels and stores the mapping in MOMOKA's SettingsDB. When a linked user is in a voice channel and one of their Twitch channels goes live, MOMOKA automatically joins that voice channel and starts reading chat with the configured Style-Bert-VITS2 model. `/tts join` still starts the linked user's Twitch read-aloud manually, `/tts stop` removes one listener, `/tts leave` stops the guild session, and `/tts autojoin` shows or changes the global auto-join setting. TTS queues are bounded and WAV buffers close after playback; the Style-Bert-VITS2 worker stays resident to keep VRAM warm (`tts.model_idle_unload_seconds: null`).
+`/tts_setting user_id:<Discord ID> twitch:<URL or login>` links a Discord account to one or more Twitch channels and stores the mapping in MOMOKA's SettingsDB. Users can link themselves; linking another account requires server management permission. When a linked user is in a voice channel and one of their Twitch channels goes live, MOMOKA automatically joins that voice channel and starts reading chat with the configured Style-Bert-VITS2 model. `/tts join` still starts the linked user's Twitch read-aloud manually, `/tts stop` removes one listener, `/tts leave` stops the guild session, and `/tts autojoin` shows or changes the global auto-join setting. TTS queues are bounded and WAV buffers close after playback; the Style-Bert-VITS2 worker stays resident to keep VRAM warm (`tts.model_idle_unload_seconds: null`).
 
 ## Media Downloader / メディアダウンローダー
 
