@@ -478,14 +478,24 @@ class TTSCog(commands.Cog, name="tts_cog"):
             return
 
         voice_client = message.guild.voice_client
-        if not voice_client or not voice_client.is_connected() or not message.clean_content:
+        # 未接続・チャンネル不明・空本文は読み上げ対象外とする
+        if (
+            not voice_client
+            or not voice_client.is_connected()
+            or voice_client.channel is None
+            or not message.clean_content
+        ):
             return
 
         lock = self._get_tts_lock(message.guild.id)
         if lock.locked():
             return
 
+        # 連続投稿のキュー化・再生完了待ちは別タスクで扱うため、ここでは合成開始までを排他する
         async with lock:
+            # ロック取得中に切断された場合に備え、再度チャンネル存在を確認する
+            if not voice_client.is_connected() or voice_client.channel is None:
+                return
             channel_settings = self._get_channel_settings(voice_client.channel.id)
             await self._handle_say_logic(
                 message.guild, message.clean_content,
@@ -740,8 +750,11 @@ class TTSCog(commands.Cog, name="tts_cog"):
             return
 
         # 自動退出: BotのいるVCに人間がいなくなったら切断（Bot同士残留を防ぐ）
-        if before.channel == voice_client.channel and not any(
-            m for m in voice_client.channel.members if not m.bot
+        # voice_client.channel が None の瞬間は before.channel == None と誤一致するため明示ガードする
+        if (
+            voice_client.channel is not None
+            and before.channel == voice_client.channel
+            and not any(m for m in voice_client.channel.members if not m.bot)
         ):
             # 音楽が占有中なら VC は維持し、読み上げ設定と TTS だけ消す
             if self._music_occupies_voice(guild.id):
@@ -776,8 +789,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
         voice_client = interaction.guild.voice_client
         if voice_client and voice_client.is_playing():
-            music_cog: Optional[MusicCog] = self.bot.get_cog(_MUSIC_COG_NAME)
-            music_state = music_cog._get_guild_state(interaction.guild.id) if music_cog else None
+            # 空の GuildState を新規生成しないよう既存状態のみ参照する
+            music_state = self._music_state(interaction.guild.id)
             if music_state and music_state.mixer:
                 tts_sources = [
                     name
@@ -990,19 +1003,22 @@ class TTSCog(commands.Cog, name="tts_cog"):
             return await interaction.response.send_message("❌ ボイスチャンネルに接続してから実行してください。", ephemeral=True)
         
         vc = interaction.user.voice.channel
+        # VC 接続はネットワーク待ちで 3 秒を超えることがあるため、先に応答を確保する
+        await interaction.response.defer(thinking=True)
         # 音楽ミキサーの接続を維持したまま参加する
         error = await self._connect_tts_voice(interaction.guild, vc)
         # 拒否・失敗は ephemeral
         if error:
             # 読み上げ対象は変えない
-            return await interaction.response.send_message(error, ephemeral=True)
+            return await interaction.followup.send(error, ephemeral=True)
 
         guild_settings = self._get_guild_speech_settings(interaction.guild.id)
         guild_settings["speech_channel_id"] = interaction.channel.id
         # 当該ギルドの読み上げチャンネルだけを保存する
         self._save_speech_settings(interaction.guild.id)
         embed = discord.Embed(title="🔊 VC読み上げ開始", description=f"対象: {interaction.channel.mention}, {vc.mention}", color=discord.Color.green())
-        await interaction.response.send_message(embed=embed)
+        # defer 済みのため followup で返す
+        await interaction.followup.send(embed=embed)
 
     @speech_group.command(name="disable", description="Disable message read-aloud.")
     async def disable_speech(self, interaction: discord.Interaction):
@@ -1029,8 +1045,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
             return await interaction.response.send_message("❌ BotがVCにいません。", ephemeral=True)
 
         skipped = False
-        music_cog: Optional[MusicCog] = self.bot.get_cog(_MUSIC_COG_NAME)
-        music_state = music_cog._get_guild_state(interaction.guild.id) if music_cog else None
+        # 空の GuildState を新規生成しないよう既存状態のみ参照する
+        music_state = self._music_state(interaction.guild.id)
         if music_state and music_state.mixer:
             tts_sources = [
                 name
@@ -1076,14 +1092,16 @@ class TTSCog(commands.Cog, name="tts_cog"):
     async def say(self, interaction: discord.Interaction, text: str, model_id: Optional[int] = None, style: Optional[str] = None, style_weight: Optional[float] = None, speed: Optional[float] = None):
         if not self.config.get('enable_say_command', True):
             return await interaction.response.send_message("読み上げコマンドは無効です。", ephemeral=True)
-        if not interaction.guild.voice_client:
+        # 接続先チャンネルが取れない状態も含めて未接続扱いとする
+        voice_client = interaction.guild.voice_client
+        if not voice_client or not voice_client.is_connected() or voice_client.channel is None:
             return await self.exception_handler.send_message(interaction, "bot_not_in_voice", ephemeral=True)
         
         lock = self._get_tts_lock(interaction.guild.id)
         if lock.locked():
             return await self.exception_handler.send_message(interaction, "tts_in_progress", ephemeral=True)
 
-        channel_settings = self._get_channel_settings(interaction.guild.voice_client.channel.id)
+        channel_settings = self._get_channel_settings(voice_client.channel.id)
         guild_settings = self._get_guild_speech_settings(interaction.guild.id)
 
         final_model_id = model_id if model_id is not None else channel_settings["model_id"]
@@ -1111,10 +1129,11 @@ class TTSCog(commands.Cog, name="tts_cog"):
             )
         # ゼロ除算・巨大 length を防ぐ閉区間
         final_speed = max(0.5, min(2.0, final_speed))
-        # style_weight も同様に制限
-        final_style_weight = max(0.0, min(2.0, final_style_weight))
+        # Style-Bert-VITS2 の既定値（5.0）と整合する範囲（0.0〜20.0）へ制限する
+        final_style_weight = max(0.0, min(20.0, final_style_weight))
 
-        await interaction.response.defer()
+        # 後続の followup を非公開表示にするため defer 時点で ephemeral=True を指定する
+        await interaction.response.defer(ephemeral=True)
         async with lock:
             success = await self._handle_say_logic(interaction.guild, text, final_model_id, final_style, final_style_weight, final_speed, final_volume, interaction)
             if success:
@@ -1472,12 +1491,19 @@ class TTSCog(commands.Cog, name="tts_cog"):
         guild_dictionary = self._get_guild_dictionary(guild_id)
         if not guild_dictionary:
             return text
-        # 長い単語から置換して短い単語による部分一致を防ぐ
-        sorted_words = sorted(guild_dictionary.keys(), key=len, reverse=True)
-        for word in sorted_words:
-            # 登録済みの読み方へ単語を置換する
-            text = text.replace(word, guild_dictionary[word])
-        return text
+        # 空文字キーは全文字間へ挿入されてしまうため除外し、長い単語優先で並べる
+        sorted_words = sorted(
+            (word for word in guild_dictionary.keys() if word),
+            key=len,
+            reverse=True,
+        )
+        # 有効な単語が無ければそのまま返す
+        if not sorted_words:
+            return text
+        # 単一パスの正規表現で置換し、置換後テキストが別エントリで再置換される連鎖を防ぐ
+        pattern = re.compile("|".join(re.escape(word) for word in sorted_words))
+        # 一致した単語を対応する読み方へ置換する
+        return pattern.sub(lambda match: guild_dictionary[match.group(0)], text)
 
     dictionary_group = app_commands.Group(name="dictionary", description="Manage the read-aloud dictionary.")
 
@@ -1487,6 +1513,12 @@ class TTSCog(commands.Cog, name="tts_cog"):
         dictionary = await self._get_interaction_dictionary(interaction)
         if dictionary is None:
             return
+        # 空文字・空白のみの単語登録は置換暴走の原因になるため拒否する
+        if not word or not word.strip():
+            return await interaction.response.send_message(
+                "❌ 単語は空文字や空白のみにはできません。",
+                ephemeral=True,
+            )
         is_update = word in dictionary
         old_reading = dictionary.get(word)
         dictionary[word] = reading
@@ -1515,6 +1547,35 @@ class TTSCog(commands.Cog, name="tts_cog"):
         embed.add_field(name="単語", value=f"`{word}`", inline=True).add_field(name="読み方", value=f"`{reading}`", inline=True)
         await interaction.response.send_message(embed=embed)
 
+    @staticmethod
+    def _format_dictionary_embed_description(entries: List[tuple[str, str]], max_chars: int = 3900) -> str:
+        """Discord Embed description の上限（4096文字）を超えないよう一覧を整形する。"""
+        # 出力する行リスト
+        lines: List[str] = []
+        # 現在の合計文字数
+        total_len = 0
+        # 収まりきらなかった件数
+        omitted = 0
+        # 順に1行ずつ追加する
+        for idx, (word, reading) in enumerate(entries):
+            # 1エントリの表示行を組み立てる
+            line = f"`{word}` → `{reading}`"
+            # 改行分を含めた追加文字数
+            added_len = len(line) + (1 if lines else 0)
+            # 上限を超える場合は残り件数を記録して打ち切る
+            if total_len + added_len > max_chars:
+                omitted = len(entries) - idx
+                break
+            # 行を追加する
+            lines.append(line)
+            # 合計文字数を更新する
+            total_len += added_len
+        # 省略が発生した場合は件数を末尾に明記する
+        if omitted > 0:
+            lines.append(f"...ほか {omitted} 件（`/dictionary search` で絞り込んでください）")
+        # 改行で連結して返す
+        return "\n".join(lines)
+
     @dictionary_group.command(name="list", description="List registered dictionary entries.")
     async def list_dictionary(self, interaction: discord.Interaction):
         dictionary = await self._get_interaction_dictionary(interaction)
@@ -1523,11 +1584,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
         if not dictionary:
             return await interaction.response.send_message("📖 辞書は空です。", ephemeral=True)
         
-        # Simple list for now, pagination can be re-added if needed
-        description = "\n".join(
-            f"`{word}` → `{reading}`"
-            for word, reading in sorted(dictionary.items())
-        )
+        # Embed の 4096 文字制限を超えないように整形する
+        description = self._format_dictionary_embed_description(sorted(dictionary.items()))
         embed = discord.Embed(title="📖 読み上げ辞書", description=description, color=discord.Color.blue())
         await interaction.response.send_message(embed=embed)
 
@@ -1545,7 +1603,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
         if not results:
             return await interaction.response.send_message(f"❌ `{query}` に一致する単語は見つかりませんでした。", ephemeral=True)
 
-        description = "\n".join(f"`{word}` → `{reading}`" for word, reading in sorted(results.items())[:25])
+        # 最大 25 件かつ Embed 上限内に収める
+        description = self._format_dictionary_embed_description(sorted(results.items())[:25])
         embed = discord.Embed(title=f"🔍 検索結果: {query}", description=description, color=discord.Color.blue())
         await interaction.response.send_message(embed=embed)
 
@@ -1554,6 +1613,12 @@ class TTSCog(commands.Cog, name="tts_cog"):
         voice_client = guild.voice_client
         # ボイス接続がなければ再生不可
         if not voice_client:
+            # defer 済みのインタラクションが放置されないようエラーを返す
+            if interaction:
+                await interaction.followup.send(
+                    "❌ Botがボイスチャンネルに接続していません。",
+                    ephemeral=True,
+                )
             return False
 
         # テキストの前処理: URLを省略し、辞書変換を適用
@@ -1563,9 +1628,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
         if len(converted_text) > 200:
             converted_text = converted_text[:200] + " 以下省略"
 
-        # MusicCogの状態を確認
+        # MusicCogの既存状態のみを確認（音楽未使用ギルドで空状態を作らない）
         music_cog: Optional[MusicCog] = self.bot.get_cog(_MUSIC_COG_NAME)
-        music_state = music_cog._get_guild_state(guild.id) if music_cog else None
+        music_state = self._music_state(guild.id)
 
         # 音楽状態が再生中ならMixerの実稼働状態をMusicCog側で検証・復旧してから重ねる。
         # is_playing だけ見て停止済みMixerへ追加するとTTSが読まれず、曲状態も残ってしまう。
@@ -1656,7 +1721,12 @@ class TTSCog(commands.Cog, name="tts_cog"):
                 # completion hook; the direct fallback owns that hook from here.
                 tts_source._on_cleanup = None
                 tts_source.cleanup()
-                return self._play_tts_audio_data(guild, text, wav_data, volume, on_completed)
+                # 直接再生フォールバックの成否を受け取る
+                played = self._play_tts_audio_data(guild, text, wav_data, volume, on_completed)
+                # フォールバックも失敗した場合は defer 済み応答を完了させる
+                if not played and interaction:
+                    await interaction.followup.send("❌ 音声の再生に失敗しました。", ephemeral=True)
+                return played
             tts_source._on_cleanup = None
             tts_source.cleanup()
             if interaction:
@@ -1676,11 +1746,23 @@ class TTSCog(commands.Cog, name="tts_cog"):
         voice_client = guild.voice_client
         # ボイス接続状態を確認
         if not voice_client or not voice_client.is_connected():
+            # defer 済みのインタラクションが放置されないようエラーを返す
+            if interaction:
+                await interaction.followup.send(
+                    "❌ Botがボイスチャンネルに接続していません。",
+                    ephemeral=True,
+                )
             return False
         # 既に別の音声が再生中の場合はスキップ
         # ※ _handle_say_logicでミキサー再生中はオーバーレイに回されるため、
         #   ここに来る場合はミキサー不在 = voice_client.is_playing()で正しく判定できる
         if voice_client.is_playing():
+            # 競合によるスキップもユーザーへ明示する
+            if interaction:
+                await interaction.followup.send(
+                    "❌ 別の音声が再生中のため読み上げできませんでした。",
+                    ephemeral=True,
+                )
             return False
 
         wav_data = await self._api_call_to_audio_data(text, model_id, style, style_weight, speed)
@@ -1688,7 +1770,11 @@ class TTSCog(commands.Cog, name="tts_cog"):
             if interaction: await interaction.followup.send("❌ 音声生成に失敗しました。", ephemeral=True)
             return False
 
-        return self._play_tts_audio_data(guild, text, wav_data, volume, on_completed)
+        # 直接再生の成否を確認し、失敗時も必ず応答を完了させる
+        played = self._play_tts_audio_data(guild, text, wav_data, volume, on_completed)
+        if not played and interaction:
+            await interaction.followup.send("❌ 音声の再生に失敗しました。", ephemeral=True)
+        return played
 
     def _play_tts_audio_data(self, guild: discord.Guild, text: str, wav_data: bytes, volume: float, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """Play already-generated WAV data directly without synthesizing it again."""

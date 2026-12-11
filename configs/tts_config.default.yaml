@@ -37,9 +37,9 @@ tts:
   default_volume: 1.0
   # /say など単発読み上げコマンドを有効にするか
   enable_say_command: true
-  # VC 入退室を自動で読み上げるか
+  # VC 入退室を自動で読み上げるか（※将来の入退室通知機能向けの予約設定。現在は未実装）
   enable_join_leave_notice: true
-  # 入室読み上げ文。{member_name} が参加者名に置換される
+  # 入室読み上げ文（予約設定）。{member_name} が参加者名に置換される
   join_message_template: '{member_name}さんが参加しました。'
-  # 退室読み上げ文
+  # 退室読み上げ文（予約設定）
   leave_message_template: '{member_name}さんが退出しました。'

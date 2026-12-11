@@ -3,17 +3,8 @@ from typing import Optional
 
 from .english_reading import apply_english_reading
 
-try:
-    import pyopenjtalk
-except Exception:  # pragma: no cover - optional dependency at runtime
-    pyopenjtalk = None
-
-# 全角記号から半角記号への変換マッピング
+# 全角記号から半角記号への変換マッピング（句読点・感嘆符・疑問符はイントネーション維持のため除外）
 FULLWIDTH_TO_HALFWIDTH = {
-    '！': '!',
-    '？': '?',
-    '。': '.',
-    '、': ',',
     '：': ':',
     '；': ';',
     '（': '(',
@@ -44,57 +35,40 @@ FULLWIDTH_TO_HALFWIDTH = {
     '＇': "'",
 }
 
+# TTS で問題になりやすい記号のみを除去する正規表現（句読点 ! ? . , は抑揚維持のため残す）
+_STRIP_SYMBOLS_RE = re.compile(r'[:;()[\]{}<>&*@#$%^_=+\-/\\|~`"\']')
+
 
 def normalize_text(text: str, dictionary_dir: Optional[str] = None) -> str:
     """Normalize Japanese text for TTS.
 
     - Strips URLs
-    - Converts fullwidth punctuation to halfwidth
+    - Converts non-punctuation fullwidth symbols to halfwidth
     - Rewrites English words as katakana via kanalizer
-    - Removes characters that may cause issues with TTS processing
+    - Preserves punctuation for natural intonation while removing noisy symbols
     - Collapses whitespace
-    - Optionally uses pyopenjtalk for reading normalization if available
-    - Keeps it conservative to avoid overprocessing
     """
+    # 後方互換のため dictionary_dir 引数は維持する（OpenJTalk 処理は合成エンジン側に委譲）
+    _ = dictionary_dir
+    # 空文字はそのまま返す
     if not text:
         return ''
 
-    # Remove URLs
+    # URL をスペースへ置換して読み上げから除外する
     text = re.sub(r'https?://\S+', ' ', text)
-    
-    # 全角記号を半角に変換
+
+    # 句読点以外の全角記号を半角へ揃える
     for fullwidth, halfwidth in FULLWIDTH_TO_HALFWIDTH.items():
         text = text.replace(fullwidth, halfwidth)
 
     # 記号を消す前に英単語を kanalizer のカタカナ読みへ置換する
     text = apply_english_reading(text)
 
-    # TTSで問題を起こす可能性のある記号を除去（スペースに置換）
-    # カタカナ変換で問題になる記号をフィルタリング
-    text = re.sub(r'[!?.,;:()[\]{}<>&*@#$%^_=+\-/\\|~`"\']', ' ', text)
-    
+    # 句読点以外の不要記号をスペースへ置換する
+    text = _STRIP_SYMBOLS_RE.sub(' ', text)
+
+    # 連続空白を単一スペースへ正規化する
     text = re.sub(r'\s+', ' ', text).strip()
-
-    if not text:
-        return ''
-
-    # Optional pyopenjtalk normalization
-    if pyopenjtalk is not None:
-        try:
-            if dictionary_dir:
-                # If user provided dictionary dir (e.g., pyopenjtalk-dict), try loaddic
-                try:
-                    pyopenjtalk.set_user_dict(dictionary_dir)  # type: ignore[attr-defined]
-                except Exception:
-                    pass
-            # Convert to phoneme-like reading for better robustness
-            # Note: pyopenjtalk.g2p returns phoneme sequence; we keep original text here
-            # but g2p can be useful for downstream models expecting phonemes.
-            # We return original text to leave flexibility to synthesizer side.
-            _ = pyopenjtalk.g2p(text)  # ensure dictionary works; ignore output for now
-        except Exception:
-            # If pyopenjtalk fails, continue with original text
-            pass
 
     return text
 

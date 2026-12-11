@@ -10,7 +10,7 @@ class TTSCogExceptionHandler:
 
     def __init__(self):
         self.messages = {
-            "bot_not_in_voice": "BOTがボイスチャンネルに参加していません。\n先に `/join` コマンドでBOTを参加させてください。",
+            "bot_not_in_voice": "BOTがボイスチャンネルに参加していません。\n先に `/tts join` または `/speech enable` コマンドでBOTを参加させてください。",
             "tts_in_progress": "現在、別の読み上げリクエストを処理中です。しばらくお待ちください。",
             "api_synthesis_failed": "音声の生成に失敗しました。\n`ステータスコード: {status}`\n`エラー: {error_text}`",
             "api_connection_failed": "APIサーバーへの接続に失敗しました。サーバーが起動しているか確認してください。",

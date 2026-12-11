@@ -82,6 +82,8 @@ def _worker_main(config_json: str) -> int:
         body = _read_exact(proto_in, _LEN.unpack(head)[0])
         if body is None:
             break
+        # 例外時のクリーンアップで未定義参照にならないよう初期化する
+        req = None
         try:
             req = json.loads(body.decode("utf-8"))
             wav = synthesizer.synthesize_to_wav(
@@ -96,7 +98,8 @@ def _worker_main(config_json: str) -> int:
         except Exception as exc:  # noqa: BLE001
             logger.error("TTS synthesis failed: %s", exc)
             _write_frame(proto_out, {"ok": False, "error": str(exc), "size": 0})
-            del req
+            # 失敗した要求オブジェクトを解放する
+            req = None
             continue
         _write_frame(proto_out, {"ok": True, "size": len(wav)}, wav)
         # The Bot owns the returned copy; do not retain the previous utterance in worker RAM.
@@ -157,6 +160,10 @@ class TTSWorkerClient:
             try:
                 wav = await self._request(request)
             except TTSWorkerError:
+                raise
+            except asyncio.CancelledError:
+                # 応答途中でキャンセルされた場合は未読フレーム残留を防ぐためワーカーを破棄する
+                await self._terminate()
                 raise
             except Exception as exc:
                 # 応答途中で壊れたプロセスは再利用しない

@@ -417,15 +417,15 @@ class StyleBertVITS2Synthesizer:
                     f"Failed to import SBVITS2 module '{module_path}': {e}"
                 )
 
-                # No model loaded
-                self._model_ready = False
-                logger = logging.getLogger(__name__)
-                logger.error(
-                    f"Style-Bert-VITS2 model could not be loaded. "
-                    f"Checkpoint: {self._ckpt_path}, Config: {self._json_path}, "
-                    f"Style vectors: {self._style_vectors_path}. "
-                    f"Please ensure all dependencies are installed and model files are valid."
-                )
+        # 全経路でロード失敗した場合は状態を明示的にリセットしてエラーを記録する
+        self._model_ready = False
+        logger = logging.getLogger(__name__)
+        logger.error(
+            f"Style-Bert-VITS2 model could not be loaded. "
+            f"Checkpoint: {self._ckpt_path}, Config: {self._json_path}, "
+            f"Style vectors: {self._style_vectors_path}. "
+            f"Please ensure all dependencies are installed and model files are valid."
+        )
 
     def unload_model(self) -> None:
         """Style-Bert-VITS2モデルをアンロードしてVRAMを解放する。"""
@@ -506,11 +506,19 @@ class StyleBertVITS2Synthesizer:
             # Import using absolute import (package is in sys.path)
             from style_bert_vits2.constants import Languages
             
-            # Determine style ID
-            style_id = 0
-            if style and hasattr(self._engine, 'style2id'):
-                style_id = self._engine.style2id.get(style, 0)
-            
+            # モデルが保持するスタイル定義と照合し、未知スタイル指定時は安全にフォールバックする
+            resolved_style = style or 'Neutral'
+            style2id = getattr(self._engine, 'style2id', None)
+            if isinstance(style2id, dict) and style2id and resolved_style not in style2id:
+                # Neutral があれば Neutral、無ければ登録済みの先頭スタイルを使う
+                fallback_style = 'Neutral' if 'Neutral' in style2id else next(iter(style2id))
+                logging.getLogger(__name__).warning(
+                    "Unknown TTS style %r; falling back to %r",
+                    resolved_style,
+                    fallback_style,
+                )
+                resolved_style = fallback_style
+
             # Perform inference
             sr, audio = self._engine.infer(
                 text=processed,
@@ -526,17 +534,23 @@ class StyleBertVITS2Synthesizer:
                 assist_text=None,
                 assist_text_weight=0.0,
                 use_assist_text=False,
-                style=style or 'Neutral',
+                style=resolved_style,
                 style_weight=style_weight,
             )
-            
+
             # Convert numpy array to WAV bytes
             if np is not None and isinstance(audio, np.ndarray):
-                # Ensure audio is in the right format
-                audio = audio.astype(np.float32)
-                # Normalize to [-1, 1] range
-                if audio.max() > 1.0 or audio.min() < -1.0:
-                    audio = audio / max(abs(audio.max()), abs(audio.min()))
+                # 空配列で max()/min() が ValueError を投げないようガードする
+                if audio.size == 0:
+                    return encode_wav_from_floats([], sample_rate=int(sr))
+                # 既に PCM16 (int16) なら不要なピーク再正規化を行わずそのまま WAV 化する
+                if audio.dtype == np.int16:
+                    return encode_wav_from_floats(audio, sample_rate=int(sr))
+                # 浮動小数点配列で [-1, 1] を超える場合のみ最大振幅で正規化する
+                audio = audio.astype(np.float32, copy=False)
+                max_abs = float(np.max(np.abs(audio)))
+                if max_abs > 1.0:
+                    audio = audio / max_abs
                 return encode_wav_from_floats(audio, sample_rate=int(sr))
             else:
                 # Fallback: try to encode as-is
