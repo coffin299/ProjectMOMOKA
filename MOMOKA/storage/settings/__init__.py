@@ -21,6 +21,7 @@ from MOMOKA.storage.settings.constants import (
     NS_TWITCH_USER_CHANNELS,
     NS_TTS_AUTOJOIN_CONFIG,
     NS_USER_MEMORIES,
+    NS_USER_UI_LANG,
     SCHEMA_VERSION,
 )
 from MOMOKA.storage.settings.database import (
@@ -50,6 +51,7 @@ __all__ = [
     "NS_TWITCH_USER_CHANNELS",
     "NS_TTS_AUTOJOIN_CONFIG",
     "NS_USER_MEMORIES",
+    "NS_USER_UI_LANG",
     "SCHEMA_VERSION",
     "SettingsDB",
     "get_default_settings_db",

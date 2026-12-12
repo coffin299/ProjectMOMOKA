@@ -54,8 +54,8 @@
 
 | Bot | JA | EN |
 |-----|----|----|
-| **PLANA** | LLM・音楽・TTS・画像・通知・tracker・Link Fix・メディアDL・utilities | LLM, music, TTS, images, notifications, trackers, Link Fix, media download, utilities |
-| **ARONA** | LLM・音楽・slash。TTS/画像/通知/tracker/Link Fix は PLANA へ誘導（`/help`・`/invite` から任意追加） | LLM, music, slash. TTS / images / notifications / trackers / Link Fix redirect to PLANA (optional via `/help` / `/invite`) |
+| **PLANA** | LLM・音楽・TTS・画像・通知・tracker・パーティ募集・Link Fix・メディアDL・utilities | LLM, music, TTS, images, notifications, trackers, party LFG, Link Fix, media download, utilities |
+| **ARONA** | LLM・音楽・slash。TTS/画像/通知/tracker/パーティ/Link Fix は PLANA へ誘導（`/help`・`/invite` から任意追加） | LLM, music, slash. TTS / images / notifications / trackers / party / Link Fix redirect to PLANA (optional via `/help` / `/invite`) |
 
 ---
 
@@ -113,7 +113,8 @@
 - **Link Fix** — **JA:** SNS 向け公式 embed を抑制し Fix URL で引用置換（`/linkfix`、デフォルト無効） · **EN:** suppress original social embeds and quote-replace via fixers (`/linkfix`, disabled by default)
 - **JA:** 地震速報 / Twitch 通知 · **EN:** Earthquake / Twitch notifications
 - **JA:** ゲーム統計（VALORANT、Rainbow Six Siege） · **EN:** Game trackers (VALORANT, Rainbow Six Siege)
-- **Utilities** — `/help` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
+- **Party LFG** — **JA:** ギルド単位の4人パーティ募集（`/party`・日曜 0:00 JST リセット・**PLANA のみ**） · **EN:** Per-guild 4-player LFG (`/party`; Sunday 00:00 JST reset; **PLANA only**)
+- **Utilities** — `/help` · `/language` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
 
 ---
 

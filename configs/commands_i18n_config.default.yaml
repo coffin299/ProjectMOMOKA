@@ -231,6 +231,37 @@ commands_i18n:
         ru: Показывает справку по боту.
         th: แสดงข้อมูลช่วยเหลือของบอต
         id: Menampilkan bantuan bot.
+    language:
+      description:
+        en: Override the bot UI language for yourself (ja / en / auto).
+        ja: 自分の Bot UI 言語を上書きします（ja / en / auto）。
+        ko: 자신의 봇 UI 언어를 덮어씁니다(ja / en / auto).
+        vi: Ghi đè ngôn ngữ giao diện bot của bạn (ja / en / auto).
+        zh-CN: 为自己覆盖机器人 UI 语言（ja / en / auto）。
+        zh-TW: 為自己覆寫機器人 UI 語言（ja / en / auto）。
+        es: Anula el idioma de la UI del bot para ti (ja / en / auto).
+        fr: Remplace la langue de l'UI du bot pour vous (ja / en / auto).
+        de: Überschreibt deine Bot-UI-Sprache (ja / en / auto).
+        pt-BR: Substitui o idioma da UI do bot para você (ja / en / auto).
+        ru: Переопределяет язык UI бота для вас (ja / en / auto).
+        th: แทนที่ภาษา UI ของบอตสำหรับคุณ (ja / en / auto)
+        id: Timpa bahasa UI bot untuk Anda (ja / en / auto).
+      options:
+        lang:
+          description:
+            en: UI language to use for Components V2 / Modal.
+            ja: Components V2 / Modal に使う UI 言語。
+            ko: Components V2 / Modal에 사용할 UI 언어.
+            vi: Ngôn ngữ UI dùng cho Components V2 / Modal.
+            zh-CN: 用于 Components V2 / Modal 的 UI 语言。
+            zh-TW: 用於 Components V2 / Modal 的 UI 語言。
+            es: Idioma de UI para Components V2 / Modal.
+            fr: Langue d'UI pour Components V2 / Modal.
+            de: UI-Sprache für Components V2 / Modal.
+            pt-BR: Idioma da UI para Components V2 / Modal.
+            ru: Язык UI для Components V2 / Modal.
+            th: ภาษา UI สำหรับ Components V2 / Modal
+            id: Bahasa UI untuk Components V2 / Modal.
     chat:
       description:
         en: Chat with the AI without needing to mention.
@@ -2249,6 +2280,175 @@ commands_i18n:
         ru: Выключает оба бота после уведомления (только владелец).
         th: ปิดบอททั้งคู่หลังแจ้งเตือน (เจ้าของเท่านั้น)
         id: Matikan kedua bot setelah memberi tahu (hanya owner).
+    # 4人パーティ募集（PLANA）
+    party:
+      description:
+        en: Recruit a 4-player party in this server.
+        ja: このサーバーで4人パーティを募集します。
+        ko: 이 서버에서 4인 파티를 모집합니다.
+        vi: Tuyển đảng 4 người trong máy chủ này.
+        zh-CN: 在本服务器招募4人队伍。
+        zh-TW: 在本伺服器招募4人隊伍。
+        es: Recluta un partido de 4 jugadores en este servidor.
+        fr: Recrutez un groupe de 4 joueurs sur ce serveur.
+        de: Stelle eine 4-Spieler-Party auf diesem Server zusammen.
+        pt-BR: Recrute um grupo de 4 jogadores neste servidor.
+        ru: Набор в группу из 4 игроков на этом сервере.
+        th: รับสมัครปาร์ตี้ 4 คนในเซิร์ฟเวอร์นี้
+        id: Rekrut party 4 pemain di server ini.
+    party create:
+      description:
+        en: Create a party listing.
+        ja: パーティを作成する
+        ko: 파티를 생성합니다.
+        vi: Tạo danh sách đảng.
+        zh-CN: 创建队伍招募。
+        zh-TW: 建立隊伍招募。
+        es: Crea un anuncio de partido.
+        fr: Crée une annonce de groupe.
+        de: Erstellt eine Party-Anzeige.
+        pt-BR: Cria um anúncio de grupo.
+        ru: Создать набор в группу.
+        th: สร้างรายการปาร์ตี้
+        id: Buat daftar party.
+      options:
+        name:
+          description:
+            en: Party name (max 80 characters).
+            ja: パーティ名（80文字以内）
+            ko: 파티 이름(최대 80자).
+            vi: Tên đảng (tối đa 80 ký tự).
+            zh-CN: 队伍名称（最多80字）。
+            zh-TW: 隊伍名稱（最多80字）。
+            es: Nombre del partido (máx. 80 caracteres).
+            fr: Nom du groupe (80 caractères max.).
+            de: Party-Name (max. 80 Zeichen).
+            pt-BR: Nome do grupo (máx. 80 caracteres).
+            ru: Название группы (до 80 символов).
+            th: ชื่อปาร์ตี้ (ไม่เกิน 80 ตัวอักษร)
+            id: Nama party (maks. 80 karakter).
+        note:
+          description:
+            en: Optional note (max 300 characters).
+            ja: メモ（任意、300文字以内）
+            ko: 메모(선택, 최대 300자).
+            vi: Ghi chú tùy chọn (tối đa 300 ký tự).
+            zh-CN: 可选备注（最多300字）。
+            zh-TW: 選填備註（最多300字）。
+            es: Nota opcional (máx. 300 caracteres).
+            fr: Note facultative (300 caractères max.).
+            de: Optionale Notiz (max. 300 Zeichen).
+            pt-BR: Nota opcional (máx. 300 caracteres).
+            ru: Необязательная заметка (до 300 символов).
+            th: บันทึกเพิ่มเติม (ไม่บังคับ ไม่เกิน 300 ตัวอักษร)
+            id: Catatan opsional (maks. 300 karakter).
+    party modify:
+      description:
+        en: Edit the note as the current leader.
+        ja: リーダーがメモを編集する
+        ko: 리더가 메모를 수정합니다.
+        vi: Sửa ghi chú với tư cách lãnh đạo hiện tại.
+        zh-CN: 以当前队长身份编辑备注。
+        zh-TW: 以目前隊長身分編輯備註。
+        es: Edita la nota como líder actual.
+        fr: Modifie la note en tant que leader actuel.
+        de: Bearbeitet die Notiz als aktueller Leader.
+        pt-BR: Edita a nota como líder atual.
+        ru: Изменить заметку как текущий лидер.
+        th: แก้ไขบันทึกในฐานะหัวหน้าปัจจุบัน
+        id: Edit catatan sebagai pemimpin saat ini.
+      options:
+        note:
+          description:
+            en: New note. Leave empty to clear (max 300 characters).
+            ja: 新しいメモ。空にするとメモを消します（300文字以内）
+            ko: 새 메모. 비우면 메모를 지웁니다(최대 300자).
+            vi: Ghi chú mới. Để trống để xóa (tối đa 300 ký tự).
+            zh-CN: 新备注。留空则清除（最多300字）。
+            zh-TW: 新備註。留空則清除（最多300字）。
+            es: Nueva nota. Vacío para borrar (máx. 300).
+            fr: Nouvelle note. Vide pour effacer (300 max.).
+            de: Neue Notiz. Leer lassen zum Löschen (max. 300).
+            pt-BR: Nova nota. Vazio para limpar (máx. 300).
+            ru: Новая заметка. Пусто — очистить (до 300).
+            th: บันทึกใหม่ เว้นว่างเพื่อลบ (ไม่เกิน 300)
+            id: Catatan baru. Kosongkan untuk menghapus (maks. 300).
+    party delete:
+      description:
+        en: Delete the party you created.
+        ja: 自分が作成したパーティを削除する
+        ko: 내가 만든 파티를 삭제합니다.
+        vi: Xóa đảng bạn đã tạo.
+        zh-CN: 删除你创建的队伍。
+        zh-TW: 刪除你建立的隊伍。
+        es: Elimina el partido que creaste.
+        fr: Supprime le groupe que vous avez créé.
+        de: Löscht die von dir erstellte Party.
+        pt-BR: Exclui o grupo que você criou.
+        ru: Удалить созданную вами группу.
+        th: ลบปาร์ตี้ที่คุณสร้าง
+        id: Hapus party yang Anda buat.
+    party list:
+      description:
+        en: List parties in this server.
+        ja: このサーバーのパーティ一覧を表示する
+        ko: 이 서버의 파티 목록을 표시합니다.
+        vi: Liệt kê các đảng trong máy chủ này.
+        zh-CN: 列出本服务器的队伍。
+        zh-TW: 列出本伺服器的隊伍。
+        es: Lista los partidos de este servidor.
+        fr: Liste les groupes de ce serveur.
+        de: Listet Partys auf diesem Server.
+        pt-BR: Lista os grupos deste servidor.
+        ru: Список групп на этом сервере.
+        th: แสดงรายการปาร์ตี้ในเซิร์ฟเวอร์นี้
+        id: Daftar party di server ini.
+      options:
+        ephemeral:
+          description:
+            en: Show only to you (default: on).
+            ja: 自分だけに表示する（規定値: オン）
+            ko: 나만 보기(기본값: 켜짐).
+            vi: Chỉ hiện với bạn (mặc định: bật).
+            zh-CN: 仅自己可见（默认：开）。
+            zh-TW: 僅自己可見（預設：開）。
+            es: Mostrar solo a ti (predeterminado: sí).
+            fr: Afficher uniquement pour vous (défaut: oui).
+            de: Nur für dich sichtbar (Standard: an).
+            pt-BR: Mostrar só para você (padrão: sim).
+            ru: Показать только вам (по умолчанию: да).
+            th: แสดงเฉพาะคุณ (ค่าเริ่มต้น: เปิด)
+            id: Tampilkan hanya ke Anda (default: aktif).
+    party board:
+      description:
+        en: Place a party board in this channel.
+        ja: パーティ掲示板をこのチャンネルに設置する
+        ko: 이 채널에 파티 게시판을 설치합니다.
+        vi: Đặt bảng đảng trong kênh này.
+        zh-CN: 在本频道放置队伍公告板。
+        zh-TW: 在本頻道放置隊伍公告板。
+        es: Coloca un tablón de partidos en este canal.
+        fr: Place un tableau de groupes dans ce salon.
+        de: Platziert ein Party-Board in diesem Kanal.
+        pt-BR: Coloca um quadro de grupos neste canal.
+        ru: Разместить доску групп в этом канале.
+        th: ติดตั้งกระดานปาร์ตี้ในช่องนี้
+        id: Pasang papan party di kanal ini.
+    party board-delete:
+      description:
+        en: Remove this server's party board.
+        ja: このサーバーのパーティ掲示板を削除する
+        ko: 이 서버의 파티 게시판을 삭제합니다.
+        vi: Xóa bảng đảng của máy chủ này.
+        zh-CN: 删除本服务器的队伍公告板。
+        zh-TW: 刪除本伺服器的隊伍公告板。
+        es: Elimina el tablón de partidos de este servidor.
+        fr: Supprime le tableau de groupes de ce serveur.
+        de: Entfernt das Party-Board dieses Servers.
+        pt-BR: Remove o quadro de grupos deste servidor.
+        ru: Удалить доску групп этого сервера.
+        th: ลบกระดานปาร์ตี้ของเซิร์ฟเวอร์นี้
+        id: Hapus papan party server ini.
     list_plana_cogs:
       description:
         en: List loaded PLANA cogs.

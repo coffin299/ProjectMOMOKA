@@ -273,7 +273,7 @@ class HelpLayoutView(discord.ui.LayoutView):
                     "2. **Music** — `/play` など\n"
                     "3. ユーティリティ — `/help`・`/invite` など\n\n"
                     "**PLANA 専用（こちらでは使えません）**\n"
-                    "• Link Fix（Embed）/ Twitch 配信通知 / メディアダウンロード\n"
+                    "• Link Fix（Embed）/ Twitch 配信通知 / メディアダウンロード / パーティ募集\n"
                     "• TTS / 画像検索 / 地震通知 など\n"
                     "→ `/invite` から PLANA を追加してください。"
                 )
@@ -302,7 +302,7 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "2. **Music** — `/play`, etc.\n"
                 "3. Utilities — `/help`, `/invite`, …\n\n"
                 "**PLANA-only (not on ARONA)**\n"
-                "• Link Fix (Embed) / Twitch stream alerts / media download\n"
+                "• Link Fix (Embed) / Twitch stream alerts / media download / party LFG\n"
                 "• TTS / image search / earthquake alerts, etc.\n"
                 "→ Invite PLANA via `/invite`."
             )
@@ -522,6 +522,12 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "• `/tts join` — VC 参加＋チャンネル読み上げ（退出まで）\n"
                 "• `/speech enable|disable|skip` — チャンネル読み上げ\n"
                 "• `/tts volume` `/autojoin` `/dictionary`\n\n"
+                "**パーティ募集（4人）**\n"
+                "• `/party create` — 募集作成（公開カード＋参加/退出）\n"
+                "• `/party modify` `/party delete` — メモ編集・作成者削除\n"
+                "• `/party list` — 一覧（規定は本人のみ）\n"
+                "• `/party board` `/party board-delete` — 掲示板の設置・削除\n"
+                "• 毎週日曜 0:00（JST）に全サーバーの募集を解散\n\n"
                 "**画像検索**\n"
                 "• `/meow` `/yandere-safe` `/danbooru-safe`\n\n"
                 f"{note}"
@@ -539,6 +545,12 @@ class HelpLayoutView(discord.ui.LayoutView):
             "• `/tts join` — join VC + channel read-aloud until leave\n"
             "• `/speech enable|disable|skip` — channel read-aloud\n"
             "• `/tts volume` `/autojoin` `/dictionary`\n\n"
+            "**Party LFG (4 players)**\n"
+            "• `/party create` — create a party (public card + join/leave)\n"
+            "• `/party modify` `/party delete` — edit note / creator delete\n"
+            "• `/party list` — list parties (ephemeral by default)\n"
+            "• `/party board` `/party board-delete` — place or remove the board\n"
+            "• All parties disband every Sunday 00:00 (JST)\n\n"
             "**Image search**\n"
             "• `/meow` `/yandere-safe` `/danbooru-safe`\n\n"
             f"{note_en}"
@@ -556,6 +568,7 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "• `/support` — 開発者への連絡方法\n"
                 "• Overview の Ko-fi — サーバー代の支援\n\n"
                 "**情報・その他**\n"
+                "• `/language` — UI 言語を自分用に固定（ja / en / auto）\n"
                 "• `/latex` — LaTeX風数式をPNG化（matplotlib mathtext）\n"
                 "• `/gacha` `/serverinfo` `/userinfo` `/avatar`\n"
                 "• `/help` — このパネル（🇯🇵/🇺🇸・ページング）"
@@ -569,6 +582,7 @@ class HelpLayoutView(discord.ui.LayoutView):
             "• `/support` — how to contact developers\n"
             "• Ko-fi on Overview — server-cost support\n\n"
             "**Info & other**\n"
+            "• `/language` — pin your UI language (ja / en / auto)\n"
             "• `/latex` — LaTeX-like math to PNG (matplotlib mathtext)\n"
             "• `/gacha` `/serverinfo` `/userinfo` `/avatar`\n"
             "• `/help` — this panel (🇯🇵/🇺🇸 + paging)"
@@ -586,7 +600,7 @@ class HelpLayoutView(discord.ui.LayoutView):
             if self.is_companion:
                 role_note = (
                     "\n\n**ARONA について**\n"
-                    "Link Fix・Twitch・TTS・画像検索・通知などは **PLANA 専用**です。\n"
+                    "Link Fix・Twitch・TTS・画像検索・通知・パーティ募集などは **PLANA 専用**です。\n"
                     "`/invite` または Overview の Invite PLANA から追加してください。"
                 )
             else:
@@ -607,7 +621,7 @@ class HelpLayoutView(discord.ui.LayoutView):
         if self.is_companion:
             role_note_en = (
                 "\n\n**About ARONA**\n"
-                "Link Fix, Twitch, TTS, image search, and notifications "
+                "Link Fix, Twitch, TTS, image search, notifications, and party LFG "
                 "are **PLANA-only**.\n"
                 "Invite PLANA from `/invite` or the Overview buttons."
             )

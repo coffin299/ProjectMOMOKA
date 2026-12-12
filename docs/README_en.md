@@ -24,8 +24,8 @@
 
 | Bot | Role | Invite |
 |-----|------|--------|
-| **PLANA** | Primary — LLM, music, TTS, images, notifications, trackers, Link Fix, utilities | [Invite](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
-| **ARONA** | Companion — LLM, music, utilities. TTS/images/notifications/trackers/Link Fix redirect to PLANA | Optional via PLANA /help / /invite |
+| **PLANA** | Primary — LLM, music, TTS, images, notifications, trackers, party LFG, Link Fix, utilities | [Invite](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
+| **ARONA** | Companion — LLM, music, utilities. TTS/images/notifications/trackers/party/Link Fix redirect to PLANA | Optional via PLANA /help / /invite |
 
 - Create **two Discord Applications** and enable **Message Content Intent** on both
 - The old root `config.yaml` / `config.default.yaml` are **not used** (no compatibility)
@@ -35,9 +35,9 @@
 - 🤖 **Multi-model AI chat** — OpenAI, Google Gemini, NVIDIA NIM, OpenRouter, Numes, KoboldCPP, and more
 - 🧭 **Agent router** — Auto-dispatch to conversation / coding / command
 - 🎵 **Music playback** — YouTube, Spotify, NicoNico, and more (both bots)
-- 🎨 **Image generation / TTS / notifications / trackers** — **PLANA only**
+- 🎨 **Image generation / TTS / notifications / trackers / party LFG** — **PLANA only**
 - 🔗 **Link Fix** — Suppress original social embeds and quote-replace via fixer proxies (`/linkfix`, **PLANA only**)
-- 🎲 **Utilities** — `/help` (🇯🇵/🇺🇸 + paging; app→guild→en), `/invite` (Components V2), `/updates` (Components V2, 5 per page), `/ping`, `/latex`, media download (`/download_video` / `/download_audio`, Components V2), and more
+- 🎲 **Utilities** — `/help` (🇯🇵/🇺🇸 + paging; user→app→guild→en), `/language` (UI language override), `/invite` (Components V2), `/updates` (Components V2, 5 per page), `/ping`, `/latex`, media download (`/download_video` / `/download_audio`, Components V2), and more
 
 ---
 
@@ -110,11 +110,24 @@ When a supported SNS URL is posted, PLANA **suppresses the original Discord embe
 - If the fixer reply gets no embed, it is deleted and the original embed suppress is undone
 - Suppressing the original embed requires **Manage Messages**
 
-### 8. Utilities
+### 8. Party LFG (PLANA only)
 
-Dice, server/user info, gacha, `/latex` (math PNG via matplotlib mathtext), etc. `/help` uses Components V2 with **🇯🇵/🇺🇸 language toggle and paging** (LLM / Music+Download / Link Fix / Twitch highlighted first). `/invite` also uses Components V2 for both bot invites. `/updates` fetches all GitHub commits and pages them 5 at a time in Components V2 (first/prev/next/last).
+Per-guild 4-player party recruitment (Components V2). Parties from other servers never appear in list or board views.
 
-**UI language (Components V2 / Modal):** Resolved as Discord client locale (app) → guild `preferred_locale` → English (music Now Playing panels are excluded). Covers `/help`, `/invite`, `/updates`, `/linkfix`, LLM waiting panels, media download, `/feedback` Modal, image-generation Modal, and related surfaces.
+- `/party create` — public card with join/leave buttons (name + optional note)
+- `/party modify` — current leader edits the note (empty clears it)
+- `/party delete` — creator-only delete (even after leadership transfer)
+- `/party list` — guild listing (ephemeral by default)
+- `/party board` / `/party board-delete` — place or remove a channel board (edited on every party change)
+- Cap 4; one listing per creator per guild; leadership transfers to the earliest remaining member on leave
+- Every Sunday 00:00 (JST), all guilds' parties are disbanded (boards reset to empty)
+- Config: `configs/party_config.yaml` (`party.database_path`, default `data/party.db`)
+
+### 9. Utilities
+
+Dice, server/user info, gacha, `/latex` (math PNG via matplotlib mathtext), etc. `/help` uses Components V2 with **🇯🇵/🇺🇸 language toggle and paging** (LLM / Music+Download / Link Fix / Twitch highlighted first). `/language` pins your UI language to `ja` / `en` / `auto`. `/invite` also uses Components V2 for both bot invites. `/updates` fetches all GitHub commits and pages them 5 at a time in Components V2 (first/prev/next/last).
+
+**UI language (Components V2 / Modal):** Resolved as `/language` user override → Discord client locale (app) → guild `preferred_locale` → English (music Now Playing panels are excluded). Covers `/help`, `/invite`, `/updates`, `/linkfix`, LLM waiting panels, media download, `/feedback` Modal, image-generation Modal, and related surfaces.
 
 **Slash command descriptions:** Shown according to the Discord client language (Japanese / English / Korean / Vietnamese / Chinese Simplified & Traditional / Spanish / French / German / Portuguese / Russian / Thai / Indonesian) via `configs/commands_i18n_config.default.yaml` (loaded directly; no runtime copy). Missing translations and unsupported locales fall back to English. Command names stay in English.
 
@@ -227,6 +240,7 @@ Settings live under `configs/` as category YAML files. Each key is documented wi
 | `images_config.yaml` | Image generation (PLANA) |
 | `notifications_config.yaml` | Earthquake / Twitch (PLANA) |
 | `tracker_config.yaml` | Game stats (PLANA) |
+| `party_config.yaml` | 4-player party LFG (PLANA; dedicated SQLite) |
 | `debate_config.yaml` | debate / cross_check |
 | `link_fix_config.yaml` | Link Fix (suppress + quote-replace social embeds, PLANA) |
 | `count_config.yaml` | Server-count posting to bot lists (top.gg, Void Bots, DEL, etc., PLANA) |
@@ -410,12 +424,24 @@ Music messages are sent `@silent` (suppress notifications) by default.
 | `/linkfix` | Master/site/bulk-all toggles and fixer source/destination (Components V2, Manage Server; disabled by default) |
 | Include `fxignore` | Skip Link Fix for that message |
 
+### Party LFG (PLANA)
+
+| Command | Description |
+|---------|-------------|
+| `/party create` | Create a party (public card + join/leave) |
+| `/party modify` | Leader edits the note |
+| `/party delete` | Creator deletes their listing |
+| `/party list` | Guild listing (ephemeral by default) |
+| `/party board` | Place a board in this channel |
+| `/party board-delete` | Remove the board only (parties remain) |
+
 ### Utilities
 
 | Command | Description |
 |---------|-------------|
-| `/help` | Help (Components V2; app→guild→en initial language; 🇯🇵/🇺🇸 toggle + paging) |
-| `/invite` | PLANA / ARONA invites (Components V2; app→guild→en) |
+| `/help` | Help (Components V2; user→app→guild→en initial language; 🇯🇵/🇺🇸 toggle + paging) |
+| `/language` | Override your UI language (`ja` / `en` / `auto`; persisted) |
+| `/invite` | PLANA / ARONA invites (Components V2; user→app→guild→en) |
 | `/updates` | GitHub commit history (Components V2; fetch all; 5 per page; first/prev/next/last) |
 | `/download_video` `/download_audio` | Media download (Components V2, Tunnel temporary share, ~10 min expiry) |
 | `/ping` `/serverinfo` `/userinfo` `/avatar` | Info (`/ping` shows Gateway + Voice WebSocket) |

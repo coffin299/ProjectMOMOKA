@@ -18,6 +18,7 @@ from MOMOKA.utilities.help_view import (
     resolve_invite_urls,
 )
 from MOMOKA.utilities.locale import pick_str, resolve_interaction_lang
+from MOMOKA.utilities.ui_lang_store import get_ui_lang_store
 # フィードバック Modal / 複数チャンネル投稿
 from MOMOKA.utilities.feedback import (
     CATEGORIES,
@@ -83,6 +84,8 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
             logger.warning(
                 "feedback.channel_ids が空です。/feedback と LLM feedback ツールは投稿できません。"
             )
+        # /language 用の UI 言語ストアを起動時に温める
+        self.ui_lang_store = get_ui_lang_store(bot)
 
     async def cog_unload(self) -> None:
         await self.session.close()
@@ -674,7 +677,7 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
     @app_commands.command(name="help",
                           description="Displays help information for the bot.")
     async def help_slash_command(self, interaction: discord.Interaction):
-        # app → guild → en で初期表示言語を決める
+        # user override → app → guild → en で初期表示言語を決める
         initial_lang = resolve_interaction_lang(interaction)
         # Components V2 LayoutView のみ送信（embed 非併用）
         view = HelpLayoutView(self.bot, page=0, lang=initial_lang)
@@ -683,6 +686,66 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
         # 実行ログ
         logger.info(
             f"/help が実行されました。 (User: {interaction.user.id}, lang={initial_lang})"
+        )
+
+    @app_commands.command(
+        name="language",
+        description="Override the bot UI language for yourself (ja / en / auto).",
+    )
+    @app_commands.describe(lang="UI language to use for Components V2 / Modal.")
+    @app_commands.choices(
+        lang=[
+            app_commands.Choice(name="日本語 (Japanese)", value="ja"),
+            app_commands.Choice(name="English", value="en"),
+            app_commands.Choice(
+                name="Auto (Discord client / server locale)",
+                value="auto",
+            ),
+        ]
+    )
+    async def language_slash_command(
+        self,
+        interaction: discord.Interaction,
+        lang: app_commands.Choice[str],
+    ) -> None:
+        # 選択肢の値を取る
+        selected = lang.value
+        # ユーザー単位で保存する（auto は上書き解除）
+        mode = await self.ui_lang_store.set(
+            interaction.user.id,
+            None if selected == "auto" else selected,
+        )
+        # 応答表示用言語（設定直後の実効言語）
+        reply_lang = (
+            resolve_interaction_lang(interaction)
+            if mode == "auto"
+            else mode
+        )
+        # モード別の確認文
+        if mode == "auto":
+            # 自動（クライアント→サーバー→en）へ戻した
+            body = pick_str(
+                reply_lang,
+                ja=(
+                    "UI 言語を **自動** に戻しました。"
+                    "（Discord クライアント → サーバー言語 → English）"
+                ),
+                en=(
+                    "UI language set to **auto** "
+                    "(Discord client → server locale → English)."
+                ),
+            )
+        elif mode == "ja":
+            # 日本語固定
+            body = "UI 言語を **日本語** に設定しました。"
+        else:
+            # 英語固定
+            body = "UI language set to **English**."
+        # 本人にだけ見える確認を返す
+        await interaction.response.send_message(body, ephemeral=True)
+        # 実行ログ
+        logger.info(
+            f"/language が実行されました。 (User: {interaction.user.id}, mode={mode})"
         )
 
 

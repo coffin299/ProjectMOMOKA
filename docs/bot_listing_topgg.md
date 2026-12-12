@@ -105,7 +105,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 - Link Fix for social embeds
 - Earthquake / Twitch notifications
 - Game trackers (VALORANT, Rainbow Six Siege)
-- Utilities: `/help`, `/invite`, `/support`, and more
+- Utilities: `/help`, `/language`, `/invite`, `/support`, and more
 
 ---
 
@@ -176,7 +176,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 - SNS 向け Link Fix
 - 地震速報 / Twitch 通知
 - ゲーム統計（VALORANT、Rainbow Six Siege）
-- ユーティリティ: `/help`、`/invite`、`/support`、`/ping`、`/latex` など
+- ユーティリティ: `/help`、`/language`、`/invite`、`/support`、`/ping`、`/latex` など
 
 ---
 

@@ -28,6 +28,8 @@ CATEGORIES: List[str] = [
     "utilities",
     "link_fix",
     "count",
+    # 4人パーティ募集（PLANA）
+    "party",
     # スラッシュコマンド description の多言語カタログ
     "commands_i18n",
 ]

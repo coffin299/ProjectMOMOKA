@@ -67,7 +67,7 @@ from MOMOKA.llm.router.mode_runner import (
     waiting_phase_title,
 )
 from MOMOKA.llm.router.json_extract import extract_completion_text
-from MOMOKA.utilities.locale import resolve_guild_lang, resolve_interaction_lang
+from MOMOKA.utilities.locale import resolve_interaction_lang, resolve_message_lang
 from MOMOKA.utilities.restart_notice import is_bot_operator
 from MOMOKA.utilities.url_safety import UnsafeURLError, get_with_ssrf_protection
 from MOMOKA.storage import NS_CHANNEL_LLM_MODELS, resolve_settings_db
@@ -2414,8 +2414,8 @@ class LLMCog(commands.Cog, name="llm"):
         sent_message = None
         try:
             model_name = client.model_name_for_api_calls
-            # メッセージ起点: guild locale → en（ルーター後に lang で上書き）
-            ui_lang = resolve_guild_lang(message.guild)
+            # メッセージ起点: user override → guild locale → en
+            ui_lang = resolve_message_lang(message)
             # 応答時間照合用の provider/model キー
             estimate_key = getattr(client, "config_model_string", None) or model_name
             # まず router 待機フェーズで出す

@@ -1,0 +1,6 @@
+# 4人パーティ募集設定（PLANA）
+# 実行時は configs/party_config.yaml を編集する（無ければ default からコピー）
+
+party:
+  # SQLite ファイル。相対パスはリポジトリルート基準。
+  database_path: data/party.db

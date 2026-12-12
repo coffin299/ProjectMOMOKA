@@ -1,5 +1,6 @@
 # MOMOKA/utilities/locale.py
-# Components V2 / Modal 用 UI 言語解決（app locale → guild locale → en）。
+# Components V2 / Modal 用 UI 言語解決
+# （user override → app locale → guild locale → en）。
 from __future__ import annotations
 
 from typing import Any, Optional
@@ -46,8 +47,29 @@ def resolve_ui_lang(
     return "en"
 
 
+def _user_ui_lang_override(user_id: Optional[int]) -> Optional[str]:
+    """/language で保存したユーザー上書き（無ければ None）。"""
+    # user_id が無ければ上書きなし
+    if user_id is None:
+        return None
+    try:
+        # 循環 import を避けるため遅延 import する
+        from MOMOKA.utilities.ui_lang_store import get_ui_lang_store
+
+        # ストアから明示言語を読む
+        return get_ui_lang_store().get(int(user_id))
+    except Exception:  # noqa: BLE001
+        # ストア障害時はカスケードへフォールバックする
+        return None
+
+
 def resolve_interaction_lang(interaction: discord.Interaction) -> str:
-    """Interaction から UI 言語を解決する（app → guild → en）。"""
+    """Interaction から UI 言語を解決する（user → app → guild → en）。"""
+    # 実行ユーザーの上書きを最優先する
+    override = _user_ui_lang_override(getattr(getattr(interaction, "user", None), "id", None))
+    # 明示設定があればそれを返す
+    if override:
+        return override
     # クライアント言語（app locale）
     app_locale = getattr(interaction, "locale", None)
     # ギルドの優先言語
@@ -58,12 +80,24 @@ def resolve_interaction_lang(interaction: discord.Interaction) -> str:
 
 
 def resolve_guild_lang(guild: Optional[discord.Guild]) -> str:
-    """ギルドのみから UI 言語を解決する（メッセージ起点 UI 用）。"""
+    """ギルドのみから UI 言語を解決する（メッセージ起点 UI 用・上書きなし）。"""
     # ギルドが無ければ英語
     if guild is None:
         return "en"
     # preferred_locale を読む
     return resolve_ui_lang(guild_locale=getattr(guild, "preferred_locale", None))
+
+
+def resolve_message_lang(message: discord.Message) -> str:
+    """メッセージ起点 UI の言語を解決する（user → guild → en）。"""
+    # 投稿者の上書きを最優先する
+    author = getattr(message, "author", None)
+    override = _user_ui_lang_override(getattr(author, "id", None))
+    # 明示設定があればそれを返す
+    if override:
+        return override
+    # 無ければギルド言語へ落とす
+    return resolve_guild_lang(getattr(message, "guild", None))
 
 
 def pick_str(lang: str, *, ja: str, en: str) -> str:

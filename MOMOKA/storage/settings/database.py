@@ -28,6 +28,7 @@ from MOMOKA.storage.settings.constants import (
     NS_TTS_AUTOJOIN_CONFIG,
     NS_MEDIA_SHARE_ENTRIES,
     NS_USER_MEMORIES,
+    NS_USER_UI_LANG,
     SCHEMA_VERSION,
 )
 
@@ -240,6 +241,10 @@ class SettingsDB:
                 content TEXT NOT NULL,
                 PRIMARY KEY (user_id, entry_index)
             );
+            CREATE TABLE IF NOT EXISTS user_ui_lang (
+                user_id TEXT PRIMARY KEY,
+                lang TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS vc_playback_sessions (
                 bot_id TEXT NOT NULL,
                 guild_id INTEGER NOT NULL,
@@ -354,6 +359,7 @@ class SettingsDB:
             NS_GDRIVE_DELETION_SCHEDULE: self._load_fileio,
             NS_MEDIA_SHARE_ENTRIES: self._load_media_share_entries,
             NS_USER_MEMORIES: self._load_user_memories,
+            NS_USER_UI_LANG: self._load_user_ui_lang,
         }
         # 未知 namespace は従来どおり None とログで扱う。
         loader = loaders.get(namespace)
@@ -386,6 +392,7 @@ class SettingsDB:
             NS_GDRIVE_DELETION_SCHEDULE: self._save_fileio,
             NS_MEDIA_SHARE_ENTRIES: self._save_media_share_entries,
             NS_USER_MEMORIES: self._save_user_memories,
+            NS_USER_UI_LANG: self._save_user_ui_lang,
         }
         # 未知 namespace は保存前に例外にする。
         saver = savers.get(namespace)
@@ -1208,6 +1215,67 @@ class SettingsDB:
                     "VALUES (?, ?, ?)",
                     (uid, int(index), text),
                 )
+
+    @staticmethod
+    def _load_user_ui_lang(
+        conn: sqlite3.Connection,
+    ) -> Optional[Dict[str, str]]:
+        """user_id → lang（ja/en）を返す。"""
+        # 全行を読む
+        rows = conn.execute(
+            "SELECT user_id, lang FROM user_ui_lang ORDER BY user_id"
+        ).fetchall()
+        # 行が無ければ未設定
+        if not rows:
+            return None
+        # 公開形状へ組み立てる
+        result: Dict[str, str] = {}
+        # 各行を辞書へ入れる
+        for user_id, lang in rows:
+            # 言語を正規化する
+            code = str(lang).strip().lower()
+            # ja/en 以外はスキップする
+            if code not in ("ja", "en"):
+                continue
+            # キーを文字列に正規化する
+            result[str(user_id)] = code
+        # 有効行が無ければ未設定
+        return result or None
+
+    @staticmethod
+    def _save_user_ui_lang(conn: sqlite3.Connection, data: Any) -> None:
+        """user_ui_lang を user 単位で upsert / 削除する（他ユーザーは消さない）。"""
+        # 形状不正は無視（全表 DELETE しない）
+        if not isinstance(data, dict):
+            return
+        # 渡されたユーザーだけ原子的に差し替える
+        for user_id, lang in data.items():
+            # ユーザーキー
+            uid = str(user_id)
+            # None / 空 / auto は削除する
+            if lang is None:
+                # オーバーライド解除
+                conn.execute(
+                    "DELETE FROM user_ui_lang WHERE user_id = ?",
+                    (uid,),
+                )
+                continue
+            # 言語コードを正規化する
+            code = str(lang).strip().lower()
+            # 許容外は削除扱い
+            if code not in ("ja", "en"):
+                # 不正値は行を落とす
+                conn.execute(
+                    "DELETE FROM user_ui_lang WHERE user_id = ?",
+                    (uid,),
+                )
+                continue
+            # upsert する
+            conn.execute(
+                "INSERT INTO user_ui_lang (user_id, lang) VALUES (?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang",
+                (uid, code),
+            )
 
     @staticmethod
     def _load_log_viewer(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:

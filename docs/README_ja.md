@@ -24,8 +24,8 @@
 
 | Bot | 役割 | 招待 |
 |-----|------|------|
-| **PLANA** | プライマリ。LLM・音楽・TTS・画像・通知・tracker・Link Fix・ユーティリティ | [招待リンク](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
-| **ARONA** | コンパニオン。LLM・音楽・ユーティリティ。TTS/画像/通知/tracker/Link Fix は PLANA へ誘導 | PLANA の /help / /invite から任意追加 |
+| **PLANA** | プライマリ。LLM・音楽・TTS・画像・通知・tracker・パーティ募集・Link Fix・ユーティリティ | [招待リンク](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
+| **ARONA** | コンパニオン。LLM・音楽・ユーティリティ。TTS/画像/通知/tracker/パーティ/Link Fix は PLANA へ誘導 | PLANA の /help / /invite から任意追加 |
 
 - Discord Developer Portal で **2つの Application** を用意し、両方に **Message Content Intent** を有効化してください
 - 旧ルートの `config.yaml` / `config.default.yaml` は **使用しません**（互換なし）
@@ -35,9 +35,9 @@
 - 🤖 **マルチモデルAI対話** - OpenAI、Google Gemini、NVIDIA NIM、OpenRouter、Numes、KoboldCPP など
 - 🧭 **Agent ルーター** - 会話 / コーディング / コマンドへ自動振り分け
 - 🎵 **音楽再生** - YouTube、Spotify、ニコニコ動画 など（両ボット）
-- 🎨 **画像生成 / TTS / 通知 / tracker** - **PLANA 専用**
+- 🎨 **画像生成 / TTS / 通知 / tracker / パーティ募集** - **PLANA 専用**
 - 🔗 **Link Fix** - 公式 SNS embed を抑制し Fix URL で引用置換（`/linkfix`・**PLANA 専用**）
-- 🎲 **ユーティリティ** - `/help`（🇯🇵/🇺🇸・ページング・app→guild→en）・`/invite`（Components V2）・`/updates`（Components V2・5件ページング）、`/ping`・`/latex`、メディアダウンロード（`/download_video` / `/download_audio`・Components V2）など
+- 🎲 **ユーティリティ** - `/help`（🇯🇵/🇺🇸・ページング・user→app→guild→en）・`/language`（UI 言語上書き）・`/invite`（Components V2）・`/updates`（Components V2・5件ページング）、`/ping`・`/latex`、メディアダウンロード（`/download_video` / `/download_audio`・Components V2）など
 
 ---
 
@@ -110,11 +110,24 @@ Rainbow Six Siege / VALORANT の統計表示。
 - Fix 側に embed が付かない場合は返信を削除し、元 embed の抑制を戻します
 - 元 embed 抑制には **Manage Messages** が必要です
 
-### 8. ユーティリティ
+### 8. パーティ募集（PLANA 専用）
 
-ダイス、サーバー/ユーザー情報、ガチャ、`/latex`（matplotlib mathtext で数式PNG）など。`/help` は Components V2 で **🇯🇵/🇺🇸 言語切替とページング**（LLM / Music+Download / Link Fix / Twitch を先頭に案内）。`/invite` も Components V2 で両ボットの招待を案内します。`/updates` は GitHub コミットを全件取得し、Components V2 で 5 件ずつ（先頭/前/次/末尾）ページング表示します。
+ギルド単位の4人パーティ募集（Components V2）。別サーバーの募集は一覧にも掲示板にも出ません。
 
-**UI 言語（Components V2 / Modal）:** Discord クライアント言語（app locale）→ サーバーの `preferred_locale`（guild）→ English の順で決定します（音楽 Now Playing 等は対象外）。`/help` `/invite` `/updates` `/linkfix`、LLM 待機・討論パネル、メディア DL、`/feedback` Modal、画像生成 Modal などが対象です。
+- `/party create` — パーティ名・任意メモで公開カードを作成（参加／退出ボタン付き）
+- `/party modify` — 現リーダーがメモを編集（空欄でメモ削除）
+- `/party delete` — 作成者のみ削除（リーダー移譲後も作成者のみ）
+- `/party list` — 一覧（規定は ephemeral）
+- `/party board` / `/party board-delete` — チャンネル掲示板の設置・削除（募集更新のたびに編集）
+- 定員4・作成者あたりギルド内1件・リーダー退出で最古参加者へ移譲
+- 毎週日曜 0:00（JST）に全ギルドの募集を解散（掲示板は空表示に戻す）
+- 設定: `configs/party_config.yaml`（`party.database_path`、既定 `data/party.db`）
+
+### 9. ユーティリティ
+
+ダイス、サーバー/ユーザー情報、ガチャ、`/latex`（matplotlib mathtext で数式PNG）など。`/help` は Components V2 で **🇯🇵/🇺🇸 言語切替とページング**（LLM / Music+Download / Link Fix / Twitch を先頭に案内）。`/language` で自分の UI 言語を `ja` / `en` / `auto` に固定できます。`/invite` も Components V2 で両ボットの招待を案内します。`/updates` は GitHub コミットを全件取得し、Components V2 で 5 件ずつ（先頭/前/次/末尾）ページング表示します。
+
+**UI 言語（Components V2 / Modal）:** `/language` のユーザー上書き → Discord クライアント言語（app locale）→ サーバーの `preferred_locale`（guild）→ English の順で決定します（音楽 Now Playing 等は対象外）。`/help` `/invite` `/updates` `/linkfix`、LLM 待機・討論パネル、メディア DL、`/feedback` Modal、画像生成 Modal などが対象です。
 
 **スラッシュコマンドの説明文:** Discord クライアント言語（日本語 / 英語 / 韓国語 / ベトナム語 / 中国語簡体・繁体 / スペイン語 / フランス語 / ドイツ語 / ポルトガル語 / ロシア語 / タイ語 / インドネシア語）に応じて表示します（`configs/commands_i18n_config.default.yaml` を直接読み込み）。翻訳が無い言語や未対応 locale は英語にフォールバックします。コマンド名自体は英語のままです。
 
@@ -230,6 +243,7 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 | `images_config.yaml` | 画像生成（PLANA） |
 | `notifications_config.yaml` | 地震・Twitch（PLANA） |
 | `tracker_config.yaml` | ゲーム統計（PLANA） |
+| `party_config.yaml` | 4人パーティ募集（PLANA・専用 SQLite） |
 | `debate_config.yaml` | debate / cross_check |
 | `link_fix_config.yaml` | Link Fix（SNS embed 抑制＋引用置換・PLANA） |
 | `count_config.yaml` | 掲載サイト向けサーバー数投稿（top.gg / Void Bots / DEL 等・PLANA） |
@@ -442,12 +456,24 @@ Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル
 | `/linkfix` | 全体・サイト別・全サイト一括 on/off、Fix 元／Fix 先の設定（Components V2・Manage Server・デフォルト無効） |
 | メッセージに `fxignore` | その投稿では Link Fix をスキップ |
 
+### パーティ募集（PLANA）
+
+| コマンド | 説明 |
+|---------|------|
+| `/party create` | パーティ作成（公開カード・参加/退出） |
+| `/party modify` | リーダーがメモ編集 |
+| `/party delete` | 作成者が募集削除 |
+| `/party list` | ギルド内一覧（規定 ephemeral） |
+| `/party board` | 掲示板をこのチャンネルへ設置 |
+| `/party board-delete` | 掲示板のみ削除（募集は残る） |
+
 ### ユーティリティ
 
 | コマンド | 説明 |
 |---------|------|
-| `/help` | ヘルプ（Components V2・app→guild→en 初期言語・🇯🇵/🇺🇸 切替・ページング） |
-| `/invite` | PLANA / ARONA 招待（Components V2・app→guild→en） |
+| `/help` | ヘルプ（Components V2・user→app→guild→en 初期言語・🇯🇵/🇺🇸 切替・ページング） |
+| `/language` | 自分の UI 言語を上書き（`ja` / `en` / `auto`・永続） |
+| `/invite` | PLANA / ARONA 招待（Components V2・user→app→guild→en） |
 | `/updates` | GitHub コミット履歴（Components V2・全件取得・5件ページング・先頭/前/次/末尾） |
 | `/download_video` `/download_audio` | メディアダウンロード（Components V2・Tunnel 一時共有・約 10 分で失効） |
 | `/ping` `/serverinfo` `/userinfo` `/avatar` | 情報系（`/ping` は Gateway + Voice WebSocket） |

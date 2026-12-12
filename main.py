@@ -756,6 +756,7 @@ PRIMARY_COGS = [
     'MOMOKA.music.music_cog',
     'MOMOKA.notifications.earthquake_notification_cog',
     'MOMOKA.notifications.twitch_notification_cog',
+    'MOMOKA.party.party_cog',
     'MOMOKA.tracker.r6s_tracker_cog',
     'MOMOKA.tracker.valorant_tracker_cog',
     'MOMOKA.tts.tts_cog',

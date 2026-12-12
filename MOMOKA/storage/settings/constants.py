@@ -3,8 +3,8 @@
 # デフォルト DB パスをリポジトリルート相対で定義する。
 DEFAULT_DB_PATH = "data/momoka.db"
 
-# 正規化スキーマの現行版を定義する（v6: Twitch読み上げ設定）。
-SCHEMA_VERSION = 6
+# 正規化スキーマの現行版を定義する（v7: ユーザー UI 言語オーバーライド）。
+SCHEMA_VERSION = 7
 
 # チャンネル単位の LLM モデル上書き namespace を定義する。
 NS_CHANNEL_LLM_MODELS = "channel_llm_models"
@@ -40,6 +40,8 @@ NS_GDRIVE_DELETION_SCHEDULE = NS_FILEIO_DELETION_SCHEDULE
 NS_MEDIA_SHARE_ENTRIES = "media_share_entries"
 # ホスト全体のユーザー別 LLM メモリ namespace を定義する。
 NS_USER_MEMORIES = "user_memories"
+# ホスト全体のユーザー別 UI 言語オーバーライド namespace を定義する。
+NS_USER_UI_LANG = "user_ui_lang"
 
 # Web ダッシュボードからギルド単位で変更可能な namespace を集約する。
 GUILD_ADMIN_NAMESPACES = frozenset(
@@ -61,6 +63,7 @@ HOST_ONLY_NAMESPACES = frozenset(
         NS_MEDIA_SHARE_ENTRIES,
         NS_RESPONSE_TIMES,
         NS_USER_MEMORIES,
+        NS_USER_UI_LANG,
         NS_TWITCH_USER_CHANNELS,
         NS_TTS_AUTOJOIN_CONFIG,
     }
