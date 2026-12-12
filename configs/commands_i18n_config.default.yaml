@@ -2406,19 +2406,19 @@ commands_i18n:
       options:
         ephemeral:
           description:
-            en: Show only to you (default: on).
-            ja: 自分だけに表示する（規定値: オン）
-            ko: 나만 보기(기본값: 켜짐).
-            vi: Chỉ hiện với bạn (mặc định: bật).
-            zh-CN: 仅自己可见（默认：开）。
-            zh-TW: 僅自己可見（預設：開）。
-            es: Mostrar solo a ti (predeterminado: sí).
-            fr: Afficher uniquement pour vous (défaut: oui).
-            de: Nur für dich sichtbar (Standard: an).
-            pt-BR: Mostrar só para você (padrão: sim).
-            ru: Показать только вам (по умолчанию: да).
-            th: แสดงเฉพาะคุณ (ค่าเริ่มต้น: เปิด)
-            id: Tampilkan hanya ke Anda (default: aktif).
+            en: "Show only to you (default: on)."
+            ja: "自分だけに表示する（規定値: オン）"
+            ko: "나만 보기(기본값: 켜짐)."
+            vi: "Chỉ hiện với bạn (mặc định: bật)."
+            zh-CN: "仅自己可见（默认：开）。"
+            zh-TW: "僅自己可見（預設：開）。"
+            es: "Mostrar solo a ti (predeterminado: sí)."
+            fr: "Afficher uniquement pour vous (défaut: oui)."
+            de: "Nur für dich sichtbar (Standard: an)."
+            pt-BR: "Mostrar só para você (padrão: sim)."
+            ru: "Показать только вам (по умолчанию: да)."
+            th: "แสดงเฉพาะคุณ (ค่าเริ่มต้น: เปิด)"
+            id: "Tampilkan hanya ke Anda (default: aktif)."
     party board:
       description:
         en: Place a party board in this channel.
@@ -2436,7 +2436,7 @@ commands_i18n:
         id: Pasang papan party di kanal ini.
     party board-delete:
       description:
-        en: Remove this server's party board.
+        en: "Remove this server's party board."
         ja: このサーバーのパーティ掲示板を削除する
         ko: 이 서버의 파티 게시판을 삭제합니다.
         vi: Xóa bảng đảng của máy chủ này.
