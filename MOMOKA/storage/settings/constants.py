@@ -3,8 +3,8 @@
 # デフォルト DB パスをリポジトリルート相対で定義する。
 DEFAULT_DB_PATH = "data/momoka.db"
 
-# 正規化スキーマの現行版を定義する（v7: ユーザー UI 言語オーバーライド）。
-SCHEMA_VERSION = 7
+# 正規化スキーマの現行版を定義する（v8: ギルド UI 言語オーバーライド）。
+SCHEMA_VERSION = 8
 
 # チャンネル単位の LLM モデル上書き namespace を定義する。
 NS_CHANNEL_LLM_MODELS = "channel_llm_models"
@@ -42,6 +42,8 @@ NS_MEDIA_SHARE_ENTRIES = "media_share_entries"
 NS_USER_MEMORIES = "user_memories"
 # ホスト全体のユーザー別 UI 言語オーバーライド namespace を定義する。
 NS_USER_UI_LANG = "user_ui_lang"
+# ギルド別 UI 言語オーバーライド namespace を定義する。
+NS_GUILD_UI_LANG = "guild_ui_lang"
 
 # Web ダッシュボードからギルド単位で変更可能な namespace を集約する。
 GUILD_ADMIN_NAMESPACES = frozenset(
@@ -51,6 +53,7 @@ GUILD_ADMIN_NAMESPACES = frozenset(
         NS_LINK_FIX_SETTINGS,
         NS_SPEECH_SETTINGS,
         NS_SPEECH_DICTIONARY,
+        NS_GUILD_UI_LANG,
     }
 )
 

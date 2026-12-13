@@ -37,7 +37,7 @@
 - 🎵 **音楽再生** - YouTube、Spotify、ニコニコ動画 など（両ボット）
 - 🎨 **画像生成 / TTS / 通知 / tracker / パーティ募集** - **PLANA 専用**
 - 🔗 **Link Fix** - 公式 SNS embed を抑制し Fix URL で引用置換（`/linkfix`・**PLANA 専用**）
-- 🎲 **ユーティリティ** - `/help`（🇯🇵/🇺🇸・ページング・user→app→guild→en）・`/language`（UI 言語上書き）・`/invite`（Components V2）・`/updates`（Components V2・5件ページング）、`/ping`・`/latex`、メディアダウンロード（`/download_video` / `/download_audio`・Components V2）など
+- 🎲 **ユーティリティ** - `/help`（🇯🇵/🇺🇸・ページング・user→guild→app→en）・`/language user|guild`（UI 言語上書き）・`/invite`（Components V2）・`/updates`（Components V2・5件ページング）、`/ping`・`/latex`、メディアダウンロード（`/download_video` / `/download_audio`・Components V2）など
 
 ---
 
@@ -125,9 +125,9 @@ Rainbow Six Siege / VALORANT の統計表示。
 
 ### 9. ユーティリティ
 
-ダイス、サーバー/ユーザー情報、ガチャ、`/latex`（matplotlib mathtext で数式PNG）など。`/help` は Components V2 で **🇯🇵/🇺🇸 言語切替とページング**（LLM / Music+Download / Link Fix / Twitch を先頭に案内）。`/language` で自分の UI 言語を `ja` / `en` / `auto` に固定できます。`/invite` も Components V2 で両ボットの招待を案内します。`/updates` は GitHub コミットを全件取得し、Components V2 で 5 件ずつ（先頭/前/次/末尾）ページング表示します。
+ダイス、サーバー/ユーザー情報、ガチャ、`/latex`（matplotlib mathtext で数式PNG）など。`/help` は Components V2 で **🇯🇵/🇺🇸 言語切替とページング**（LLM / Music+Download / Link Fix / Twitch を先頭に案内）。`/language user` で自分の UI 言語、`/language guild` でサーバー全体の UI 言語を `ja` / `en` / `auto` に固定できます（guild はサーバー管理権限）。`/invite` も Components V2 で両ボットの招待を案内します。`/updates` は GitHub コミットを全件取得し、Components V2 で 5 件ずつ（先頭/前/次/末尾）ページング表示します。
 
-**UI 言語（Components V2 / Modal）:** `/language` のユーザー上書き → Discord クライアント言語（app locale）→ サーバーの `preferred_locale`（guild）→ English の順で決定します（音楽 Now Playing 等は対象外）。`/help` `/invite` `/updates` `/linkfix`、LLM 待機・討論パネル、メディア DL、`/feedback` Modal、画像生成 Modal などが対象です。
+**UI 言語（Components V2 / Modal）:** `/language user` → `/language guild` → Discord クライアント言語（app locale）→ サーバーの `preferred_locale` → English の順で決定します（音楽 Now Playing 等は対象外）。`/help` `/invite` `/updates` `/linkfix`、LLM 待機・討論パネル、メディア DL、`/feedback` Modal、画像生成 Modal などが対象です。
 
 **スラッシュコマンドの説明文:** Discord クライアント言語（日本語 / 英語 / 韓国語 / ベトナム語 / 中国語簡体・繁体 / スペイン語 / フランス語 / ドイツ語 / ポルトガル語 / ロシア語 / タイ語 / インドネシア語）に応じて表示します（`configs/commands_i18n_config.default.yaml` を直接読み込み）。翻訳が無い言語や未対応 locale は英語にフォールバックします。コマンド名自体は英語のままです。
 
@@ -471,9 +471,10 @@ Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル
 
 | コマンド | 説明 |
 |---------|------|
-| `/help` | ヘルプ（Components V2・user→app→guild→en 初期言語・🇯🇵/🇺🇸 切替・ページング） |
-| `/language` | 自分の UI 言語を上書き（`ja` / `en` / `auto`・永続） |
-| `/invite` | PLANA / ARONA 招待（Components V2・user→app→guild→en） |
+| `/help` | ヘルプ（Components V2・user→guild→app→en 初期言語・🇯🇵/🇺🇸 切替・ページング） |
+| `/language user` | 自分の UI 言語を上書き（`ja` / `en` / `auto`・永続） |
+| `/language guild` | サーバー全体の UI 言語を上書き（`ja` / `en` / `auto`・サーバー管理・永続） |
+| `/invite` | PLANA / ARONA 招待（Components V2・user→guild→app→en） |
 | `/updates` | GitHub コミット履歴（Components V2・全件取得・5件ページング・先頭/前/次/末尾） |
 | `/download_video` `/download_audio` | メディアダウンロード（Components V2・Tunnel 一時共有・約 10 分で失効） |
 | `/ping` `/serverinfo` `/userinfo` `/avatar` | 情報系（`/ping` は Gateway + Voice WebSocket） |

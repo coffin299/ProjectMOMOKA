@@ -35,9 +35,25 @@ from MOMOKA.utilities.updates_view import UpdatesLayoutView
 logger = logging.getLogger(__name__)
 
 
+# /language の共通選択肢（user / guild で共有）
+_LANGUAGE_CHOICES = [
+    app_commands.Choice(name="日本語 (Japanese)", value="ja"),
+    app_commands.Choice(name="English", value="en"),
+    app_commands.Choice(
+        name="Auto (Discord client / server locale)",
+        value="auto",
+    ),
+]
+
+
 class SlashCommandsCog(commands.Cog, name="slash_commands"):
     # get_cog 用の正式名
     COG_NAME = "slash_commands"
+    # /language user|guild グループ
+    language_group = app_commands.Group(
+        name="language",
+        description="Override bot UI language (personal or server-wide).",
+    )
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -688,22 +704,54 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
             f"/help が実行されました。 (User: {interaction.user.id}, lang={initial_lang})"
         )
 
-    @app_commands.command(
-        name="language",
+    def _language_confirm_body(self, *, scope: str, mode: str, reply_lang: str) -> str:
+        """/language の確認メッセージ本文を組み立てる。"""
+        # ギルド向け文言
+        if scope == "guild":
+            # auto はギルド上書き解除
+            if mode == "auto":
+                return pick_str(
+                    reply_lang,
+                    ja=(
+                        "このサーバーの UI 言語を **自動** に戻しました。"
+                        "（個人設定 → Discord クライアント → サーバー言語 → English）"
+                    ),
+                    en=(
+                        "Server UI language set to **auto** "
+                        "(personal → Discord client → server locale → English)."
+                    ),
+                )
+            # 日本語固定
+            if mode == "ja":
+                return "このサーバーの UI 言語を **日本語** に設定しました。"
+            # 英語固定
+            return "Server UI language set to **English**."
+        # 個人向け auto
+        if mode == "auto":
+            return pick_str(
+                reply_lang,
+                ja=(
+                    "自分の UI 言語を **自動** に戻しました。"
+                    "（サーバー設定 → Discord クライアント → サーバー言語 → English）"
+                ),
+                en=(
+                    "Your UI language set to **auto** "
+                    "(server override → Discord client → server locale → English)."
+                ),
+            )
+        # 個人向け日本語
+        if mode == "ja":
+            return "自分の UI 言語を **日本語** に設定しました。"
+        # 個人向け英語
+        return "Your UI language set to **English**."
+
+    @language_group.command(
+        name="user",
         description="Override the bot UI language for yourself (ja / en / auto).",
     )
     @app_commands.describe(lang="UI language to use for Components V2 / Modal.")
-    @app_commands.choices(
-        lang=[
-            app_commands.Choice(name="日本語 (Japanese)", value="ja"),
-            app_commands.Choice(name="English", value="en"),
-            app_commands.Choice(
-                name="Auto (Discord client / server locale)",
-                value="auto",
-            ),
-        ]
-    )
-    async def language_slash_command(
+    @app_commands.choices(lang=_LANGUAGE_CHOICES)
+    async def language_user(
         self,
         interaction: discord.Interaction,
         lang: app_commands.Choice[str],
@@ -711,7 +759,7 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
         # 選択肢の値を取る
         selected = lang.value
         # ユーザー単位で保存する（auto は上書き解除）
-        mode = await self.ui_lang_store.set(
+        mode = await self.ui_lang_store.set_user(
             interaction.user.id,
             None if selected == "auto" else selected,
         )
@@ -721,32 +769,101 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
             if mode == "auto"
             else mode
         )
-        # モード別の確認文
-        if mode == "auto":
-            # 自動（クライアント→サーバー→en）へ戻した
-            body = pick_str(
-                reply_lang,
-                ja=(
-                    "UI 言語を **自動** に戻しました。"
-                    "（Discord クライアント → サーバー言語 → English）"
-                ),
-                en=(
-                    "UI language set to **auto** "
-                    "(Discord client → server locale → English)."
-                ),
-            )
-        elif mode == "ja":
-            # 日本語固定
-            body = "UI 言語を **日本語** に設定しました。"
-        else:
-            # 英語固定
-            body = "UI language set to **English**."
+        # 確認文を組み立てる
+        body = self._language_confirm_body(
+            scope="user", mode=mode, reply_lang=reply_lang
+        )
         # 本人にだけ見える確認を返す
         await interaction.response.send_message(body, ephemeral=True)
         # 実行ログ
         logger.info(
-            f"/language が実行されました。 (User: {interaction.user.id}, mode={mode})"
+            "/language user が実行されました。 (User: %s, mode=%s)",
+            interaction.user.id,
+            mode,
         )
+
+    @language_group.command(
+        name="guild",
+        description="Override the bot UI language for this server (Manage Server).",
+    )
+    @app_commands.describe(lang="Server-wide UI language for Components V2 / Modal.")
+    @app_commands.choices(lang=_LANGUAGE_CHOICES)
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.guild_only()
+    async def language_guild(
+        self,
+        interaction: discord.Interaction,
+        lang: app_commands.Choice[str],
+    ) -> None:
+        # ギルド外では使えない（guild_only の保険）
+        if interaction.guild is None:
+            # フォールバック言語で拒否する
+            reply_lang = resolve_interaction_lang(interaction)
+            await interaction.response.send_message(
+                pick_str(
+                    reply_lang,
+                    ja="このコマンドはサーバー内でのみ使えます。",
+                    en="This command can only be used in a server.",
+                ),
+                ephemeral=True,
+            )
+            return
+        # 選択肢の値を取る
+        selected = lang.value
+        # ギルド単位で保存する（auto は上書き解除）
+        mode = await self.ui_lang_store.set_guild(
+            interaction.guild.id,
+            None if selected == "auto" else selected,
+        )
+        # 応答表示用言語（設定直後の実効言語）
+        reply_lang = (
+            resolve_interaction_lang(interaction)
+            if mode == "auto"
+            else mode
+        )
+        # 確認文を組み立てる
+        body = self._language_confirm_body(
+            scope="guild", mode=mode, reply_lang=reply_lang
+        )
+        # 実行者にだけ見える確認を返す
+        await interaction.response.send_message(body, ephemeral=True)
+        # 実行ログ
+        logger.info(
+            "/language guild が実行されました。 (User: %s, Guild: %s, mode=%s)",
+            interaction.user.id,
+            interaction.guild.id,
+            mode,
+        )
+
+    @language_guild.error
+    async def language_guild_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ) -> None:
+        """Manage Server 不足時の案内。"""
+        # 権限不足だけ扱う
+        if isinstance(error, app_commands.MissingPermissions):
+            # UI 言語で拒否メッセージを返す
+            reply_lang = resolve_interaction_lang(interaction)
+            # 未応答なら response、済みなら followup
+            send = (
+                interaction.response.send_message
+                if not interaction.response.is_done()
+                else interaction.followup.send
+            )
+            await send(
+                pick_str(
+                    reply_lang,
+                    ja="サーバー管理権限が必要です。",
+                    en="Manage Server permission required.",
+                ),
+                ephemeral=True,
+            )
+            return
+        # その他は再送出する
+        raise error
 
 
 async def setup(bot: commands.Bot):

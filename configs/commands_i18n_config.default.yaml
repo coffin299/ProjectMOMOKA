@@ -233,6 +233,21 @@ commands_i18n:
         id: Menampilkan bantuan bot.
     language:
       description:
+        en: Override bot UI language (personal or server-wide).
+        ja: Bot UI 言語を上書きします（個人またはサーバー全体）。
+        ko: 봇 UI 언어를 덮어씁니다(개인 또는 서버 전체).
+        vi: Ghi đè ngôn ngữ giao diện bot (cá nhân hoặc toàn máy chủ).
+        zh-CN: 覆盖机器人 UI 语言（个人或全服务器）。
+        zh-TW: 覆寫機器人 UI 語言（個人或全伺服器）。
+        es: Anula el idioma de la UI del bot (personal o del servidor).
+        fr: Remplace la langue de l'UI du bot (personnel ou serveur).
+        de: Überschreibt die Bot-UI-Sprache (persönlich oder serverweit).
+        pt-BR: Substitui o idioma da UI do bot (pessoal ou do servidor).
+        ru: Переопределяет язык UI бота (личный или серверный).
+        th: แทนที่ภาษา UI ของบอต (ส่วนตัวหรือทั้งเซิร์ฟเวอร์)
+        id: Timpa bahasa UI bot (pribadi atau seluruh server).
+    language user:
+      description:
         en: Override the bot UI language for yourself (ja / en / auto).
         ja: 自分の Bot UI 言語を上書きします（ja / en / auto）。
         ko: 자신의 봇 UI 언어를 덮어씁니다(ja / en / auto).
@@ -262,6 +277,37 @@ commands_i18n:
             ru: Язык UI для Components V2 / Modal.
             th: ภาษา UI สำหรับ Components V2 / Modal
             id: Bahasa UI untuk Components V2 / Modal.
+    language guild:
+      description:
+        en: Override the bot UI language for this server (Manage Server).
+        ja: このサーバーの Bot UI 言語を上書きします（サーバー管理権限）。
+        ko: 이 서버의 봇 UI 언어를 덮어씁니다(서버 관리 권한).
+        vi: Ghi đè ngôn ngữ giao diện bot cho máy chủ này (Quản lý máy chủ).
+        zh-CN: 覆盖本服务器的机器人 UI 语言（管理服务器权限）。
+        zh-TW: 覆寫本伺服器的機器人 UI 語言（管理伺服器權限）。
+        es: Anula el idioma de la UI del bot en este servidor (Gestionar servidor).
+        fr: Remplace la langue de l'UI du bot pour ce serveur (Gérer le serveur).
+        de: Überschreibt die Bot-UI-Sprache für diesen Server (Server verwalten).
+        pt-BR: Substitui o idioma da UI do bot neste servidor (Gerenciar servidor).
+        ru: Переопределяет язык UI бота для этого сервера (Управлять сервером).
+        th: แทนที่ภาษา UI ของบอตสำหรับเซิร์ฟเวอร์นี้ (จัดการเซิร์ฟเวอร์)
+        id: Timpa bahasa UI bot untuk server ini (Kelola Server).
+      options:
+        lang:
+          description:
+            en: Server-wide UI language for Components V2 / Modal.
+            ja: サーバー全体の Components V2 / Modal UI 言語。
+            ko: 서버 전체 Components V2 / Modal UI 언어.
+            vi: Ngôn ngữ UI toàn máy chủ cho Components V2 / Modal.
+            zh-CN: 全服务器 Components V2 / Modal 的 UI 语言。
+            zh-TW: 全伺服器 Components V2 / Modal 的 UI 語言。
+            es: Idioma de UI del servidor para Components V2 / Modal.
+            fr: Langue d'UI du serveur pour Components V2 / Modal.
+            de: Serverweite UI-Sprache für Components V2 / Modal.
+            pt-BR: Idioma da UI do servidor para Components V2 / Modal.
+            ru: Язык UI сервера для Components V2 / Modal.
+            th: ภาษา UI ทั้งเซิร์ฟเวอร์สำหรับ Components V2 / Modal
+            id: Bahasa UI seluruh server untuk Components V2 / Modal.
     chat:
       description:
         en: Chat with the AI without needing to mention.

@@ -29,6 +29,7 @@ from MOMOKA.storage.settings.constants import (
     NS_MEDIA_SHARE_ENTRIES,
     NS_USER_MEMORIES,
     NS_USER_UI_LANG,
+    NS_GUILD_UI_LANG,
     SCHEMA_VERSION,
 )
 
@@ -245,6 +246,10 @@ class SettingsDB:
                 user_id TEXT PRIMARY KEY,
                 lang TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS guild_ui_lang (
+                guild_id TEXT PRIMARY KEY,
+                lang TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS vc_playback_sessions (
                 bot_id TEXT NOT NULL,
                 guild_id INTEGER NOT NULL,
@@ -360,6 +365,7 @@ class SettingsDB:
             NS_MEDIA_SHARE_ENTRIES: self._load_media_share_entries,
             NS_USER_MEMORIES: self._load_user_memories,
             NS_USER_UI_LANG: self._load_user_ui_lang,
+            NS_GUILD_UI_LANG: self._load_guild_ui_lang,
         }
         # 未知 namespace は従来どおり None とログで扱う。
         loader = loaders.get(namespace)
@@ -393,6 +399,7 @@ class SettingsDB:
             NS_MEDIA_SHARE_ENTRIES: self._save_media_share_entries,
             NS_USER_MEMORIES: self._save_user_memories,
             NS_USER_UI_LANG: self._save_user_ui_lang,
+            NS_GUILD_UI_LANG: self._save_guild_ui_lang,
         }
         # 未知 namespace は保存前に例外にする。
         saver = savers.get(namespace)
@@ -412,6 +419,7 @@ class SettingsDB:
             NS_SPEECH_DICTIONARY: self._save_speech_dictionary_guild,
             NS_TWITCH_SETTINGS: self._save_twitch_guild,
             NS_EARTHQUAKE_CONFIG: self._save_earthquake_guild,
+            NS_GUILD_UI_LANG: self._save_guild_ui_lang_guild,
         }
         # 検証済み namespace の保存関数を取得する。
         saver = savers[namespace]
@@ -1217,13 +1225,13 @@ class SettingsDB:
                 )
 
     @staticmethod
-    def _load_user_ui_lang(
-        conn: sqlite3.Connection,
+    def _load_lang_id_map(
+        conn: sqlite3.Connection, table: str, id_column: str
     ) -> Optional[Dict[str, str]]:
-        """user_id → lang（ja/en）を返す。"""
+        """id → lang（ja/en）の単純マップを返す。"""
         # 全行を読む
         rows = conn.execute(
-            "SELECT user_id, lang FROM user_ui_lang ORDER BY user_id"
+            f"SELECT {id_column}, lang FROM {table} ORDER BY {id_column}"
         ).fetchall()
         # 行が無ければ未設定
         if not rows:
@@ -1231,33 +1239,35 @@ class SettingsDB:
         # 公開形状へ組み立てる
         result: Dict[str, str] = {}
         # 各行を辞書へ入れる
-        for user_id, lang in rows:
+        for entity_id, lang in rows:
             # 言語を正規化する
             code = str(lang).strip().lower()
             # ja/en 以外はスキップする
             if code not in ("ja", "en"):
                 continue
             # キーを文字列に正規化する
-            result[str(user_id)] = code
+            result[str(entity_id)] = code
         # 有効行が無ければ未設定
         return result or None
 
     @staticmethod
-    def _save_user_ui_lang(conn: sqlite3.Connection, data: Any) -> None:
-        """user_ui_lang を user 単位で upsert / 削除する（他ユーザーは消さない）。"""
+    def _save_lang_id_map(
+        conn: sqlite3.Connection, table: str, id_column: str, data: Any
+    ) -> None:
+        """id → lang マップを entity 単位で upsert / 削除する。"""
         # 形状不正は無視（全表 DELETE しない）
         if not isinstance(data, dict):
             return
-        # 渡されたユーザーだけ原子的に差し替える
-        for user_id, lang in data.items():
-            # ユーザーキー
-            uid = str(user_id)
-            # None / 空 / auto は削除する
+        # 渡された id だけ原子的に差し替える
+        for entity_id, lang in data.items():
+            # キー
+            key = str(entity_id)
+            # None は削除する
             if lang is None:
                 # オーバーライド解除
                 conn.execute(
-                    "DELETE FROM user_ui_lang WHERE user_id = ?",
-                    (uid,),
+                    f"DELETE FROM {table} WHERE {id_column} = ?",
+                    (key,),
                 )
                 continue
             # 言語コードを正規化する
@@ -1266,16 +1276,62 @@ class SettingsDB:
             if code not in ("ja", "en"):
                 # 不正値は行を落とす
                 conn.execute(
-                    "DELETE FROM user_ui_lang WHERE user_id = ?",
-                    (uid,),
+                    f"DELETE FROM {table} WHERE {id_column} = ?",
+                    (key,),
                 )
                 continue
             # upsert する
             conn.execute(
-                "INSERT INTO user_ui_lang (user_id, lang) VALUES (?, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET lang = excluded.lang",
-                (uid, code),
+                f"INSERT INTO {table} ({id_column}, lang) VALUES (?, ?) "
+                f"ON CONFLICT({id_column}) DO UPDATE SET lang = excluded.lang",
+                (key, code),
             )
+
+    @classmethod
+    def _load_user_ui_lang(
+        cls, conn: sqlite3.Connection
+    ) -> Optional[Dict[str, str]]:
+        """user_id → lang（ja/en）を返す。"""
+        # 共通ローダへ委譲する
+        return cls._load_lang_id_map(conn, "user_ui_lang", "user_id")
+
+    @classmethod
+    def _save_user_ui_lang(cls, conn: sqlite3.Connection, data: Any) -> None:
+        """user_ui_lang を user 単位で upsert / 削除する（他ユーザーは消さない）。"""
+        # 共通セーバへ委譲する
+        cls._save_lang_id_map(conn, "user_ui_lang", "user_id", data)
+
+    @classmethod
+    def _load_guild_ui_lang(
+        cls, conn: sqlite3.Connection
+    ) -> Optional[Dict[str, str]]:
+        """guild_id → lang（ja/en）を返す。"""
+        # 共通ローダへ委譲する
+        return cls._load_lang_id_map(conn, "guild_ui_lang", "guild_id")
+
+    @classmethod
+    def _save_guild_ui_lang(cls, conn: sqlite3.Connection, data: Any) -> None:
+        """guild_ui_lang を guild 単位で upsert / 削除する（他ギルドは消さない）。"""
+        # 共通セーバへ委譲する
+        cls._save_lang_id_map(conn, "guild_ui_lang", "guild_id", data)
+
+    @classmethod
+    def _save_guild_ui_lang_guild(
+        cls, conn: sqlite3.Connection, guild_id: str, data: Any
+    ) -> None:
+        """guild_ui_lang の指定ギルドだけを保存／削除する。"""
+        # None / 非文字列は削除
+        if data is None or not isinstance(data, str):
+            # 対象ギルドの行を落とす
+            conn.execute(
+                "DELETE FROM guild_ui_lang WHERE guild_id = ?",
+                (str(guild_id),),
+            )
+            return
+        # 1 ギルド分を共通セーバへ渡す
+        cls._save_lang_id_map(
+            conn, "guild_ui_lang", "guild_id", {str(guild_id): data}
+        )
 
     @staticmethod
     def _load_log_viewer(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:

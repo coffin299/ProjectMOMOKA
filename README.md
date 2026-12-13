@@ -114,7 +114,7 @@
 - **JA:** 地震速報 / Twitch 通知 · **EN:** Earthquake / Twitch notifications
 - **JA:** ゲーム統計（VALORANT、Rainbow Six Siege） · **EN:** Game trackers (VALORANT, Rainbow Six Siege)
 - **Party LFG** — **JA:** ギルド単位の4人パーティ募集（`/party`・日曜 0:00 JST リセット・**PLANA のみ**） · **EN:** Per-guild 4-player LFG (`/party`; Sunday 00:00 JST reset; **PLANA only**)
-- **Utilities** — `/help` · `/language` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
+- **Utilities** — `/help` · `/language user|guild` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
 
 ---
 
