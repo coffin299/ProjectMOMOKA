@@ -309,5 +309,31 @@ class CircuitBreakerTests(unittest.TestCase):
         self.assertFalse(note_no_audio_failure(state))
 
 
+class MusicAudioSourceInitTests(unittest.TestCase):
+    def test_init_does_not_reference_undefined_stream_url(self) -> None:
+        import ast
+
+        source = (_ROOT / "MOMOKA" / "music" / "plugins" / "audio_mixer.py").read_text(
+            encoding="utf-8"
+        )
+        tree = ast.parse(source)
+        init_fn = None
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == "MusicAudioSource":
+                for item in node.body:
+                    if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+                        init_fn = item
+                        break
+        self.assertIsNotNone(init_fn)
+        undefined = [
+            child.id
+            for child in ast.walk(init_fn)
+            if isinstance(child, ast.Name) and child.id == "stream_url"
+        ]
+        self.assertEqual(undefined, [])
+        arg_names = [arg.arg for arg in init_fn.args.args]
+        self.assertIn("source", arg_names)
+
+
 if __name__ == "__main__":
     unittest.main()

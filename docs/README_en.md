@@ -540,6 +540,7 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 7. If tracks skip about every 2 seconds after `missing a URL` / SABR warnings, check TTS+Music logs for `audio_url=` and `yt-dlp extract attempts:`. A queue paused after consecutive failures resumes with `/play`
 8. `Voice WS timeout; reconnecting in …` (WARN) is a transient discord.py voice WS disconnect with auto-reconnect; ignore if playback resumes. If it loops, check the network
 9. Ensure the bot is not server-muted and has Speak permission (server deafen alone should not block playback)
+10. If `Playback error: name 'stream_url' is not defined` appears, confirm `MusicAudioSource` init checks the constructor `source` argument for a local cache file
 
 ### Image generation fails
 
