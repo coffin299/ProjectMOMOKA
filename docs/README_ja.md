@@ -223,7 +223,7 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
    起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
    ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
    API は `127.0.0.1` のみ・起動時 Bearer トークン必須（**ギルド管理者向け Web ダッシュボードとは別**。ブラウザ公開しない）。  
-   全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記。起動時 GUI は `.log` 末尾 **最大 10000 行** を復元表示（再起動後も履歴維持・Join/Leave 含む）。Clear は画面のみ。  
+   全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記し、各ファイルは **10MB × 5** でローテーションする。起動時 GUI は `.log` 末尾 **最大 10000 行**（読込バイト上限あり）を復元表示する。Clear は画面のみ。プロセスは 5 分間隔で `[MEM]` 定期ログ（RSS・子プロセス・会話/メモリ件数・ディスク容量など）を出す。
    **ログ管理**パネル: Discord ユーザー ID でログ・DB（`speech_auto_join_users` / VC 再起動セッション内 `requester_id`）を検索。ログは選択／一括で日時のみ残してマスク（`.log`/`.txt`）、DB は選択／一括で完全削除。API: `GET /privacy/search`・`POST /privacy/logs/mask`・`POST /privacy/db/delete`。  
    初回は `startMOMOKA.bat` が `gui-tauri.exe` 未作成なら自動ビルド。`gui-tauri/GUI_BUILD_ID` が release 側スタンプと一致すればスキップ、変われば再ビルド。cargo / npm の PATH も補完。Rust・Node・VS Build Tools 未導入時は警告して Bot 継続。ビルド前に残留 Tauri を停止。`gui-tauri.exe` は gitignore のため別 PC では必ずローカルビルドが必要。Host GUI は FastAPI が `gui-tauri/build` を配信し、Tauri はその URL（`/?t=token`）を開く。メトリクスは HTTP `/snapshot`、ログは EventSource。Web タブのみ Tauri IPC。ステータスバー `api` に失敗理由。寿命は Job Object + 親 PID + watchdog。  
    本体は `MOMOKA/GUI/` + `gui-tauri/`。ステータスの **Servers** は PLANA 単体、**VC / LLM** は PLANA + ARONA 合算。
@@ -248,7 +248,7 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 | `link_fix_config.yaml` | Link Fix（SNS embed 抑制＋引用置換・PLANA） |
 | `count_config.yaml` | 掲載サイト向けサーバー数投稿（top.gg / Void Bots / DEL 等・PLANA） |
 | `utilities_config.yaml` | ユーティリティ |
-| `core_config.yaml` | コア共通設定（`presence.activity_type` / `presence.status` / `presence.status_rotation`。文言は `{guild_count}` `{version}` `{build_date}` `{status_version}` を置換） |
+| `core_config.yaml` | コア共通設定（`presence.activity_type` / `presence.status` / `presence.status_rotation`。文言は `{guild_count}` `{version}` `{build_date}` `{status_version}` を置換）。`memory_monitor` で定期 RSS ログ間隔と任意の tracemalloc を設定 |
 | `commands_i18n_config.default.yaml` | スラッシュコマンド説明の多言語カタログ（コピーせず直接読み込み） |
 
 ### ランタイムデータ（SQLite）
@@ -327,7 +327,7 @@ llm:
   max_images: 5
   max_images_per_request: 8
   # URL/添付画像の1枚あたり最大バイト数（超過時は DL 前またはストリーム中に拒否）
-  max_image_bytes: 20971520  # 20 MiB
+  max_image_bytes: 8388608  # 8 MiB（既定。運用中の llm_config.yaml は上書きしない）
   providers:
     google:
       api_key1: YOUR_KEY

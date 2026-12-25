@@ -216,6 +216,12 @@ class LinkFixCog(commands.Cog):
         # 対象無しなら終了
         if not matched:
             return
+        try:
+            from MOMOKA.utilities.memory_monitor import record_event
+
+            record_event("link_fix")
+        except Exception:
+            pass
         # 1) ユーザー公式 embed を破壊（抑制）
         suppressed = await self._suppress_original(message)
         # ギルド preferred_locale（注記言語用）
@@ -238,7 +244,7 @@ class LinkFixCog(commands.Cog):
                 ),
                 locale_info=locale_info,
                 footnote=self._resolve_footnote(guild_locale),
-                timeout=float(self._cfg("translation_view_timeout") or 3600),
+                timeout=float(self._cfg("translation_view_timeout") or 900),
             )
         # 2) silent 引用返信で Fix URL に replace
         silent = bool(self._cfg("silent", True))
@@ -252,6 +258,9 @@ class LinkFixCog(commands.Cog):
         except discord.HTTPException as exc:
             # 送信失敗 → 抑制済みなら元を戻す
             logger.warning("link fix reply failed: %s", exc)
+            # 送れなかった View を止める
+            if view is not None:
+                view.stop()
             if suppressed:
                 await self._unsuppress_original(message)
             return
@@ -260,6 +269,9 @@ class LinkFixCog(commands.Cog):
         fixed_msg = await self._wait_for_embeds(sent, fixed_wait)
         # embed が無ければ返信削除＋元 embed 復元
         if not fixed_msg.embeds:
+            # 返信削除時に View を止める
+            if view is not None:
+                view.stop()
             try:
                 await sent.delete()
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):

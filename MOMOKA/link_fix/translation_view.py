@@ -26,7 +26,7 @@ class TwitterTranslationView(discord.ui.View):
         lang: str,
         flag_emoji: str,
         footnote: str,
-        timeout: float = 3600,
+        timeout: float = 900,
     ) -> None:
         # 長めのタイムアウトで初期化する
         super().__init__(timeout=timeout)

@@ -23,6 +23,7 @@ from MOMOKA.media_downloader.allowlist import (
 from MOMOKA.media_downloader.error.errors import YTDLPExceptionHandler
 from MOMOKA.media_downloader.tunnel_file_server import TunnelFileServer
 from MOMOKA.music.plugins.ytdlp_wrapper import apply_youtube_ejs_opts
+from MOMOKA.utilities.ytdlp_job import YtdlpAbortFlag, attach_abort_hook, run_ytdlp_job
 from MOMOKA.storage import NS_FILEIO_DELETION_SCHEDULE, resolve_settings_db
 from MOMOKA.utilities.locale import pick_str, resolve_interaction_lang
 
@@ -147,6 +148,10 @@ def _check_user_cooldown(user_id: int, *, lang: str) -> Optional[str]:
     # 現在時刻
     now = time.monotonic()
     # 解除時刻
+    now_mono = time.monotonic()
+    expired = [uid for uid, until_ts in _user_cooldown_until.items() if until_ts <= now_mono]
+    for uid in expired:
+        _user_cooldown_until.pop(uid, None)
     until = _user_cooldown_until.get(int(user_id), 0.0)
     # まだ待て
     if until > now:
@@ -536,6 +541,10 @@ class VideoFormatSelect(discord.ui.Select):
             ydl_opts["max_filesize"] = MAX_FILESIZE_BYTES
             # ソケットタイムアウト
             ydl_opts["socket_timeout"] = 30
+            # タイムアウト時に progress hook から止める
+            abort_flag = YtdlpAbortFlag()
+            # hook 付き opts
+            ydl_opts = attach_abort_hook(ydl_opts, abort_flag)
             # 同期ダウンロードをスレッドへ逃がす
             def download_sync():
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -546,10 +555,11 @@ class VideoFormatSelect(discord.ui.Select):
 
             # セマフォで同時実行を制限する
             async with _get_download_semaphore():
-                # タイムアウト付きでダウンロードする
-                downloaded_file_path = await asyncio.wait_for(
-                    asyncio.to_thread(download_sync),
+                # wait_for 単体は使わず、スレッド完了まで枠を保持する
+                downloaded_file_path = await run_ytdlp_job(
+                    download_sync,
                     timeout=DOWNLOAD_JOB_TIMEOUT_SEC,
+                    flag=abort_flag,
                 )
             # 成功したらクールダウンを記録する
             _mark_user_cooldown(interaction.user.id)
@@ -984,9 +994,15 @@ class YtdlpDownloaderCog(commands.Cog):
             )
         )
         try:
+            extract_flag = YtdlpAbortFlag()
+            ydl_opts = attach_abort_hook(ydl_opts, extract_flag)
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 # メタ取得（ダウンロードなし）
-                info = await asyncio.to_thread(ydl.extract_info, query, download=False)
+                info = await run_ytdlp_job(
+                    lambda: ydl.extract_info(query, download=False),
+                    timeout=60.0,
+                    flag=extract_flag,
+                )
                 # 検索結果から None でない最初のメディア情報を選ぶ
                 info = _select_download_info(info)
                 # 有効なメディア情報が無ければダウンロードを開始しない
@@ -1041,10 +1057,16 @@ class YtdlpDownloaderCog(commands.Cog):
                 message = await interaction.followup.send(view=progress)
                 # セマフォ + タイムアウト付きでダウンロードする
                 async with _get_download_semaphore():
-                    # ジョブタイムアウトを適用する
-                    await asyncio.wait_for(
-                        asyncio.to_thread(ydl.download, [query]),
+                    download_flag = YtdlpAbortFlag()
+                    # 既存 YoutubeDL の params へ hook を足す
+                    hooks = list(ydl.params.get("progress_hooks") or [])
+                    hooks.append(download_flag.hook)
+                    ydl.params["progress_hooks"] = hooks
+                    # スレッド完了まで枠を保持する
+                    await run_ytdlp_job(
+                        lambda: ydl.download([query]),
                         timeout=DOWNLOAD_JOB_TIMEOUT_SEC,
+                        flag=download_flag,
                     )
                 # 成功時クールダウン
                 _mark_user_cooldown(interaction.user.id)
@@ -1171,8 +1193,14 @@ class YtdlpDownloaderCog(commands.Cog):
             ydl_opts = apply_youtube_ejs_opts(
                 {"quiet": True, "default_search": "ytsearch", "noplaylist": True, "noprogress": True}
             )
+            extract_flag = YtdlpAbortFlag()
+            ydl_opts = attach_abort_hook(ydl_opts, extract_flag)
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = await asyncio.to_thread(ydl.extract_info, query, download=False)
+                info = await run_ytdlp_job(
+                    lambda: ydl.extract_info(query, download=False),
+                    timeout=60.0,
+                    flag=extract_flag,
+                )
                 # 検索結果から None でない最初のメディア情報を選ぶ
                 info = _select_download_info(info)
                 # 有効なメディア情報が無ければ選択 UI を表示しない

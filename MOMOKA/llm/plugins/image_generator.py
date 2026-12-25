@@ -153,6 +153,10 @@ class ImageGenerator:
 
         # チャンネル別画像モデルは SettingsDB
         self.channel_models: Dict[str, str] = self._load_channel_models()
+        # チャンネル別設定の最終参照時刻
+        self._channel_model_used_at: Dict[str, float] = {
+            key: time.time() for key in self.channel_models
+        }
 
         self.generation_queue: Deque[GenerationTask] = deque()
         self.queue_lock = asyncio.Lock()
@@ -401,6 +405,8 @@ class ImageGenerator:
 
     def get_model_for_channel(self, channel_id: int) -> str:
         selected = self.channel_models.get(str(channel_id), self.default_model)
+        if str(channel_id) in self.channel_models:
+            self._channel_model_used_at[str(channel_id)] = time.time()
         if selected not in self.available_models:
             logger.warning("Model '%s' not available. Falling back to default.", selected)
             return self.default_model
@@ -442,17 +448,20 @@ class ImageGenerator:
             return False
         
         try:
-            image = Image.open(io.BytesIO(image_bytes))
-            # Convert to RGB if necessary
-            if image.mode != 'RGB':
-                image = image.convert('RGB')
-            
-            # Convert to numpy array
-            img_array = np.array(image, dtype=np.float32) / 255.0
-            
-            # Calculate average pixel value
-            avg_value = np.mean(img_array)
-            
+            # フル解像度を numpy float にしない
+            with Image.open(io.BytesIO(image_bytes)) as image:
+                # 判定用に縮小する
+                thumb = image.convert("L")
+                try:
+                    # 長辺 64 まで落とす
+                    thumb.thumbnail((64, 64))
+                    # uint8 平均
+                    img_array = np.asarray(thumb, dtype=np.uint8)
+                    # 0-1 平均
+                    avg_value = float(img_array.mean()) / 255.0
+                finally:
+                    # 変換結果を閉じる
+                    thumb.close()
             # If average is very low, it's likely a black image (NSFW filter)
             return avg_value < threshold
         except Exception as exc:
@@ -808,7 +817,9 @@ class ImageGenerator:
             nonlocal progress_state, loop
             current_time = time.time()
             progress_state["last_step"] = step + 1
-            
+            # 実行中なら次を投げない
+            if progress_state.get("edit_inflight"):
+                return
             # Only update if enough time has passed since the last update (at most once per second)
             if current_time - progress_state.get("last_update", 0) >= 1.0:
                 progress_state["last_update"] = current_time
@@ -816,6 +827,8 @@ class ImageGenerator:
                 # Only update the message if it's been at least 1 second since the last edit
                 if current_time - progress_state.get("last_message_edit", 0) >= 1.0:
                     progress_state["last_message_edit"] = current_time
+                    # 送信中フラグ
+                    progress_state["edit_inflight"] = True
                     
                     # Create a coroutine for the progress update
                     async def update_progress():
@@ -834,11 +847,16 @@ class ImageGenerator:
                             )
                         except Exception as e:
                             logger.warning(f"Error in progress update: {e}")
+                        finally:
+                            # 次の編集を許可する
+                            progress_state["edit_inflight"] = False
                     
                     # Schedule the update on the main event loop
                     if loop.is_running():
                         asyncio.run_coroutine_threadsafe(update_progress(), loop)
                     else:
+                        # ループが止まっていればフラグを戻す
+                        progress_state["edit_inflight"] = False
                         logger.warning("Event loop is not running, skipping progress update")
 
         try:
@@ -857,10 +875,13 @@ class ImageGenerator:
                     model_name,
                 )
             else:
-                image_bytes = await self.pipeline.generate(
-                    model_info,
-                    params,
-                    progress_callback=progress_callback,
+                image_bytes = await asyncio.wait_for(
+                    self.pipeline.generate(
+                        model_info,
+                        params,
+                        progress_callback=progress_callback,
+                    ),
+                    timeout=float(self.job_timeout_sec),
                 )
         except Exception as exc:  # noqa: BLE001
             if progress_message:

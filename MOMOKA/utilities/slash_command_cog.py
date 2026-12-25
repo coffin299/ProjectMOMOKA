@@ -1,4 +1,5 @@
 # PLANA/utilities/slash_command_cog.py
+import asyncio
 import datetime
 import logging
 import random
@@ -33,6 +34,13 @@ from MOMOKA.utilities.support_config import load_support_links
 from MOMOKA.utilities.updates_view import UpdatesLayoutView
 
 logger = logging.getLogger(__name__)
+
+# /updates 共有キャッシュ（TTL 秒）
+_UPDATES_CACHE_TTL_SEC = 300.0
+# repo → (取得時刻, 射影済み commits)
+_UPDATES_CACHE: Dict[str, tuple] = {}
+# 同時取得の合流
+_UPDATES_INFLIGHT: Dict[str, asyncio.Future] = {}
 
 
 # /language の共通選択肢（user / guild で共有）
@@ -612,56 +620,57 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
         owner, repo = repo_match.groups()
         # Commits API のベース URL
         api_url = f"https://api.github.com/repos/{owner}/{repo}/commits"
-        # 全件格納用リスト
+        # 必要フィールドだけ射影して保持する
         commits: List[Dict[str, Any]] = []
-        # 暴走防止の最大ページ数（100 件 × 10 = 最大 1000 件）
-        max_pages = 10
+        # 上限 200 件
+        max_commits = 200
+        # キャッシュキー
+        cache_key = f"{owner}/{repo}"
+        try:
+            from MOMOKA.utilities.memory_monitor import record_event
+
+            record_event("updates")
+        except Exception:
+            pass
+        # 共有キャッシュ
+        cached = _UPDATES_CACHE.get(cache_key)
+        # TTL 内なら再利用
+        if cached and (time.time() - cached[0]) < _UPDATES_CACHE_TTL_SEC:
+            commits = list(cached[1])
+        else:
+            # 同時実行を合流する
+            inflight = _UPDATES_INFLIGHT.get(cache_key)
+            if inflight is None:
+                inflight = asyncio.get_running_loop().create_future()
+                _UPDATES_INFLIGHT[cache_key] = inflight
+                owner_fetch = True
+            else:
+                owner_fetch = False
+            if not owner_fetch:
+                commits = list(await asyncio.wait_for(inflight, timeout=15.0))
+            else:
+                try:
+                    commits = await asyncio.wait_for(
+                        self._fetch_updates_commits(
+                            interaction, api_url, lang, max_commits
+                        ),
+                        timeout=15.0,
+                    )
+                    if commits is None:
+                        if not inflight.done():
+                            inflight.set_result([])
+                        return
+                    _UPDATES_CACHE[cache_key] = (time.time(), list(commits))
+                    if not inflight.done():
+                        inflight.set_result(list(commits))
+                except Exception as fetch_exc:
+                    if not inflight.done():
+                        inflight.set_exception(fetch_exc)
+                    raise
+                finally:
+                    _UPDATES_INFLIGHT.pop(cache_key, None)
 
         try:
-            # GitHub をページ送りして可能な限り全件取得する
-            for page in range(1, max_pages + 1):
-                # 1 ページ分を取得する
-                async with self.session.get(
-                    api_url,
-                    params={"per_page": 100, "page": page},
-                ) as response:
-                    # 非 200 はエラー表示して終了する
-                    if response.status != 200:
-                        # エラー本文を読む
-                        error_data = await response.json()
-                        # message フィールドを優先する
-                        error_message = error_data.get("message", "Unknown error")
-                        # ユーザー向けエラーを返す
-                        await interaction.followup.send(
-                            pick_str(
-                                lang,
-                                ja=(
-                                    f"エラー: GitHub APIからの情報取得に失敗しました"
-                                    f"（ステータス: {response.status}）。\n`{error_message}`"
-                                ),
-                                en=(
-                                    f"Error: Failed to fetch data from GitHub API "
-                                    f"(Status: {response.status}).\n`{error_message}`"
-                                ),
-                            ),
-                            ephemeral=False,
-                        )
-                        logger.error(
-                            f"/updates の実行中にGitHub APIエラーが発生しました "
-                            f"(Status: {response.status}): {error_message}"
-                        )
-                        return
-                    # 成功時は JSON 配列を読む
-                    batch = await response.json()
-                    # 空配列なら全件取得完了
-                    if not batch:
-                        break
-                    # 取得分を結合する
-                    commits.extend(batch)
-                    # 最終ページ（100 未満）なら打ち切る
-                    if len(batch) < 100:
-                        break
-
             # Components V2 LayoutView を組み立てる（embed 併用不可）
             view = UpdatesLayoutView(
                 commits=commits,
@@ -678,6 +687,15 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
                 f"(User: {interaction.user.id}, commits={len(commits)}, lang={lang})"
             )
 
+        except asyncio.TimeoutError:
+            await interaction.followup.send(
+                pick_str(
+                    lang,
+                    ja="エラー: GitHub API が 15 秒以内に応答しませんでした。",
+                    en="Error: GitHub API did not respond within 15 seconds.",
+                ),
+                ephemeral=False,
+            )
         except aiohttp.ClientError as e:
             # 接続失敗時のユーザー向けメッセージ
             await interaction.followup.send(
@@ -689,6 +707,69 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
                 ephemeral=False,
             )
             logger.error(f"/updates の実行中に接続エラーが発生しました: {e}")
+
+    async def _fetch_updates_commits(
+        self,
+        interaction: discord.Interaction,
+        api_url: str,
+        lang: str,
+        max_commits: int,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """GitHub commits を上限件数まで取り、必要フィールドだけ返す。"""
+        # 射影済み
+        commits: List[Dict[str, Any]] = []
+        # 2 ページで 200 件
+        max_pages = 2
+        # 全体 15 秒
+        timeout = aiohttp.ClientTimeout(total=15)
+        for page in range(1, max_pages + 1):
+            async with self.session.get(
+                api_url,
+                params={"per_page": 100, "page": page},
+                timeout=timeout,
+            ) as response:
+                if response.status != 200:
+                    error_data = await response.json()
+                    error_message = error_data.get("message", "Unknown error")
+                    await interaction.followup.send(
+                        pick_str(
+                            lang,
+                            ja=(
+                                f"エラー: GitHub APIからの情報取得に失敗しました"
+                                f"（ステータス: {response.status}）。\n`{error_message}`"
+                            ),
+                            en=(
+                                f"Error: Failed to fetch data from GitHub API "
+                                f"(Status: {response.status}).\n`{error_message}`"
+                            ),
+                        ),
+                        ephemeral=False,
+                    )
+                    return None
+                batch = await response.json()
+                if not batch:
+                    break
+                for item in batch:
+                    commit_obj = item.get("commit") or {}
+                    author_obj = commit_obj.get("author") or {}
+                    commits.append(
+                        {
+                            "sha": item.get("sha"),
+                            "html_url": item.get("html_url"),
+                            "commit": {
+                                "message": commit_obj.get("message"),
+                                "author": {
+                                    "name": author_obj.get("name"),
+                                    "date": author_obj.get("date"),
+                                },
+                            },
+                        }
+                    )
+                    if len(commits) >= max_commits:
+                        return commits
+                if len(batch) < 100:
+                    break
+        return commits
 
     @app_commands.command(name="help",
                           description="Displays help information for the bot.")

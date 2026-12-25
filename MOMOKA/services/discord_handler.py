@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import time
 from asyncio import Queue
 from typing import List
 
@@ -63,7 +64,18 @@ class DiscordLogHandler(logging.Handler):
         # ランタイム設定ストア（bot 注入 or デフォルト）
         self.settings_db = resolve_settings_db(bot)
 
-        self.queue: Queue[str] = Queue()
+        # 満杯時は古いログから捨てる上限付きキュー
+        self.queue: Queue[str] = Queue(maxsize=2000)
+        # ドロップ累計（定期メモリログへ出す）
+        self.dropped_count = 0
+        # 1 サイクルで送る最大件数
+        self._max_records_per_cycle = 80
+        # 1 サイクルで送る最大文字数
+        self._max_chars_per_cycle = 24000
+        # 送信失敗時のバックオフ秒
+        self._backoff_seconds = 0.0
+        # バックオフ解除時刻
+        self._backoff_until = 0.0
         self.channels: List[TextChannel] = []
         self._closed = False
 
@@ -147,10 +159,31 @@ class DiscordLogHandler(logging.Handler):
             return
         msg = self.format(record)
         msg = self._sanitize_log_message(msg)
+        # バックオフ中は新規ログを間引く
+        if self._backoff_until and time.monotonic() < self._backoff_until:
+            # ドロップ累計
+            self.dropped_count += 1
+            # キューへは入れない
+            return
         try:
+            # まずそのまま入れる
             self.queue.put_nowait(msg)
         except asyncio.QueueFull:
-            print("DiscordLogHandler: Log queue is full, dropping message.")
+            # 満杯なら古いものを捨てて最新を入れる
+            try:
+                # 最古を捨てる
+                self.queue.get_nowait()
+                # ドロップ累計
+                self.dropped_count += 1
+            except asyncio.QueueEmpty:
+                # 競合で空
+                pass
+            try:
+                # 最新を入れる
+                self.queue.put_nowait(msg)
+            except asyncio.QueueFull:
+                # それでも無理なら捨てる
+                self.dropped_count += 1
 
     def _get_display_chars(self, text: str, count: int = 1) -> str:
         """
@@ -245,29 +278,50 @@ class DiscordLogHandler(logging.Handler):
                 self.queue.get_nowait()
             return
 
-        # キューから全てのログを取得
+        # キューから上限件数・文字数まで取り出す（残りは次サイクル）
         records = []
+        # 累積文字数
+        taken_chars = 0
         while not self.queue.empty():
-            records.append(self.queue.get_nowait())
+            # 件数上限
+            if len(records) >= self._max_records_per_cycle:
+                # 残りは次回
+                break
+            # 1 件取る
+            item = self.queue.get_nowait()
+            # 文字数上限（先頭 1 件は必ず取る）
+            if records and taken_chars + len(item) > self._max_chars_per_cycle:
+                # 取り出したものを戻す
+                try:
+                    # 先頭へは戻せないので末尾へ戻す
+                    self.queue.put_nowait(item)
+                except asyncio.QueueFull:
+                    # 戻せなければドロップ
+                    self.dropped_count += 1
+                # 今サイクルは打ち切り
+                break
+            # 採用
+            records.append(item)
+            # 累積
+            taken_chars += len(item)
         if not records:
             return
 
         # ログを1つのコードブロック内にまとめてチャンク分けする
         chunks = []
         current_logs = []
+        # 現チャンクの本文文字数（改行込み）。sum() の繰り返しを避ける
+        current_chars = 0
         # コードブロックのオーバーヘッド: ```ansi\n と \n``` で13文字
         CODE_BLOCK_OVERHEAD = 13
         # Discordの制限2000文字ギリギリを狙う（安全のため少し余裕を持たせる）
         CHUNK_LIMIT = 1990
 
         for record in records:
-            # 改行付きでログを追加した場合のサイズを計算
-            log_with_newline = record if not current_logs else f"\n{record}"
-
+            # 追加後の本文サイズ（既存があれば改行 1）
+            added = len(record) if not current_logs else len(record) + 1
             # 現在のログ群 + 新しいログ + コードブロックのオーバーヘッド
-            potential_size = sum(len(log) for log in current_logs) + len(log_with_newline) + CODE_BLOCK_OVERHEAD
-            if current_logs:
-                potential_size += len(current_logs) - 1  # 既存ログ間の改行分
+            potential_size = current_chars + added + CODE_BLOCK_OVERHEAD
 
             # 1つのログ自体が制限を超える場合
             if len(record) + CODE_BLOCK_OVERHEAD > CHUNK_LIMIT:
@@ -275,6 +329,7 @@ class DiscordLogHandler(logging.Handler):
                 if current_logs:
                     chunks.append("```ansi\n" + "\n".join(current_logs) + "\n```")
                     current_logs = []
+                    current_chars = 0
 
                 # 長いログを分割して送信（コードブロックなしで）
                 for i in range(0, len(record), CHUNK_LIMIT):
@@ -292,9 +347,11 @@ class DiscordLogHandler(logging.Handler):
                 # 現在のチャンクを確定して新しいチャンクを開始
                 chunks.append("```ansi\n" + "\n".join(current_logs) + "\n```")
                 current_logs = [record]
+                current_chars = len(record)
             else:
                 # 現在のチャンクに追加
                 current_logs.append(record)
+                current_chars += added
 
         # 最後のチャンクを追加
         if current_logs:
@@ -302,6 +359,8 @@ class DiscordLogHandler(logging.Handler):
 
         # 全てのチャンネルに、作成したチャンクを送信
         channels_to_remove = []
+        # このサイクルで 1 件でも失敗したか
+        cycle_failed = False
         for channel in self.channels:
             send_success = False
             for chunk in chunks:
@@ -360,6 +419,7 @@ class DiscordLogHandler(logging.Handler):
                         f"DiscordLogHandler: ⚠️ Timed out sending to channel {channel.id} "
                         f"(>{SEND_TIMEOUT_SECONDS}s). Skipping this cycle."
                     )
+                    cycle_failed = True
                     break
                 except (OSError, ConnectionError) as e:
                     # ネットワーク接続エラー: 一時的な問題なのでチャンネル削除カウントは増やさない
@@ -388,6 +448,20 @@ class DiscordLogHandler(logging.Handler):
             # 成功したらカウントリセット
             if send_success:
                 self.invalid_channel_attempts.pop(channel.id, None)
+            else:
+                # 1 チャンネルでも送れなければ失敗扱い
+                cycle_failed = True
+
+        # 送信失敗が続く場合はバックオフし、その間は新規ログを間引く
+        if cycle_failed:
+            # 最大 60 秒まで倍増
+            self._backoff_seconds = min(60.0, max(5.0, self._backoff_seconds * 2 or 5.0))
+            # 解除時刻
+            self._backoff_until = time.monotonic() + self._backoff_seconds
+        else:
+            # 成功したらバックオフ解除
+            self._backoff_seconds = 0.0
+            self._backoff_until = 0.0
 
         # 無効なチャンネルを削除
         for channel_id, reason in channels_to_remove:
