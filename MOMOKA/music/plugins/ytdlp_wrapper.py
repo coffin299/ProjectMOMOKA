@@ -475,36 +475,158 @@ def _apply_youtube_cookie(opts: dict) -> dict:
     return opts
 
 
-# YouTube SABR 対策: format 候補（* はメタデータ不完全な形式も含める）
-# best / best* は最大の映像を選ぶ。抽出の最終手段にだけ残し、再生パイプには渡さない。
+# YouTube SABR 対策: format 候補は音声優先の 1 本に絞り、試行の直積を増やさない。
 _FORMAT_TRIES: tuple[str, ...] = (
     "bestaudio*/best*",
-    "bestaudio/best",
-    "best[acodec!=none]/best*",
-    # 結合失敗時の最終手段（itag 18 等の progressive）
-    "best/best*",
-    "18/bestaudio*/best*",
 )
-# web_embedded は音声だけの https（webm/opus）が取れる。
-# mweb は itag 18（映像付き mp4）に落ちやすく、cookie 付きだと CDN が 403 になる。
-# web_safari は画像しか返さない。tv 系は DRM 実験対象なので候補にしない。
+# 単一 client 固定は default 失敗後のフォールバックに回す。
+# mweb は cookie 付きだと CDN が 403 になりやすいので、cookie 試行には使わない。
 _YOUTUBE_PLAYER_CLIENT_PRIMARY: list[str] = [
-    "web_embedded",
-    "mweb",
     "android",
+    "tv_samsung",
+    "visionos",
+    "mweb",
 ]
 # 403 / NO audio の再試行。画像しか無い web_safari には戻さない。
 _YOUTUBE_PLAYER_CLIENT_FALLBACK: list[str] = [
     "android",
 ]
-# player_client候補は一括指定せず、1クライアントずつ独立セッションで試す。
-_YOUTUBE_PLAYER_CLIENT_TRIES: tuple[Optional[list[str]], ...] = (
-    *([client] for client in _YOUTUBE_PLAYER_CLIENT_PRIMARY),
-    *([client] for client in _YOUTUBE_PLAYER_CLIENT_FALLBACK),
+# 1 曲あたりの抽出試行上限（cookie × client の直積を抑える）
+_EXTRACT_MAX_ATTEMPTS = 8
+# cookie 有りへ進む判定に使うログイン / bot / 年齢制限マーカー
+_COOKIE_FALLBACK_MARKERS: tuple[str, ...] = (
+    "sign in to confirm",
+    "confirm you're not a bot",
+    "confirm youre not a bot",
+    "confirm you’re not a bot",
+    "use --cookies",
+    "login required",
+    "age-restricted",
+    "age restricted",
+    "inappropriate for some users",
+    "members-only",
+    "join this channel",
+    "please sign in",
 )
 # 外部モジュール向けの公開エイリアス
 YOUTUBE_PLAYER_CLIENT_PRIMARY = _YOUTUBE_PLAYER_CLIENT_PRIMARY
 YOUTUBE_PLAYER_CLIENT_FALLBACK = _YOUTUBE_PLAYER_CLIENT_FALLBACK
+# パイプ失敗時の同一曲リトライ上限
+YOUTUBE_PIPE_RETRY_LIMIT = 3
+# 連続 NO audio でキュー消費を止める閾値
+NO_AUDIO_HALT_THRESHOLD = 3
+
+
+def _youtube_supported_clients() -> set[str]:
+    """実機 yt-dlp が知っている player_client 名を返す。未知 client で全滅させない。"""
+    # 取得できた client 名を入れる
+    names: set[str] = set()
+    try:
+        # 新しい yt-dlp の内部テーブルを優先する
+        from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
+
+        # キーを文字列化して集合へ入れる
+        names.update(str(key) for key in INNERTUBE_CLIENTS.keys())
+    except Exception:
+        # import 失敗時は空のまま保守的な既知名へ落とす
+        names = set()
+    # テーブルが取れなければ、今回確認済みの候補だけを使う
+    if not names:
+        # 未知バージョンでも全滅しない最小集合
+        names = {
+            "android",
+            "mweb",
+            "web",
+            "web_embedded",
+            "tv_samsung",
+            "tv_downgraded",
+            "visionos",
+        }
+    # 対応 client 集合を返す
+    return names
+
+
+def _client_spec_supported(clients: Optional[list[str]]) -> bool:
+    """player_client 指定が実機 yt-dlp で使えるか判定する。None は default。"""
+    # 未指定は yt-dlp default なので常に可
+    if not clients:
+        # default 試行を許可する
+        return True
+    # 実機が対応する client 名
+    supported = _youtube_supported_clients()
+    # 指定トークンを1つずつ見る
+    for raw in clients:
+        # 前後空白を除く
+        token = str(raw).strip()
+        # 空トークンは不正
+        if not token:
+            # この指定は使わない
+            return False
+        # default キーワードは除外指定の起点として許可する
+        if token == "default":
+            # 次のトークンへ
+            continue
+        # -client 形式は除外指定
+        name = token[1:] if token.startswith("-") else token
+        # 未知 client 名ならこの指定全体を捨てる
+        if name not in supported:
+            # 全滅防止のため不採用
+            return False
+    # すべて既知なら採用する
+    return True
+
+
+def youtube_extract_client_tries() -> list[Optional[list[str]]]:
+    """抽出で試す player_client 列。先頭は default、続けて除外指定と単一 client。"""
+    # default（未指定）を先頭に置く
+    tries: list[Optional[list[str]]] = [None]
+    # SABR 化しやすい web_embedded を default から外す指定
+    minus_embedded = ["default", "-web_embedded"]
+    # 実機が対応するときだけ追加する
+    if _client_spec_supported(minus_embedded):
+        # default の次候補にする
+        tries.append(minus_embedded)
+    # 単一 client は default 失敗後のフォールバック
+    for client in list(_YOUTUBE_PLAYER_CLIENT_PRIMARY) + list(
+        _YOUTUBE_PLAYER_CLIENT_FALLBACK
+    ):
+        # 未知 client は飛ばす
+        if not _client_spec_supported([client]):
+            # 次候補へ
+            continue
+        # すでに同じ単一指定があれば重複させない
+        if [client] in tries:
+            # 次へ
+            continue
+        # 単一 client を追加する
+        tries.append([client])
+    # 試行列を返す
+    return tries
+
+
+def _is_bad_youtube_combo(
+    clients: Optional[list[str]],
+    use_cookies: bool,
+) -> bool:
+    """既知の悪い組み合わせ（mweb + cookie）なら True。"""
+    # cookie 無しならこの判定では落とさない
+    if not use_cookies:
+        # 悪い組み合わせではない
+        return False
+    # client 未指定は default なので対象外
+    if not clients:
+        # 悪い組み合わせではない
+        return False
+    # mweb を含む cookie 試行は CDN 403 になりやすい
+    return any(str(name).strip() == "mweb" for name in clients)
+
+
+def _needs_cookie_fallback(error: BaseException) -> bool:
+    """bot 判定・年齢制限・ログイン必須なら cookie フォールバック対象。"""
+    # 比較用に小文字化する
+    message = str(error).lower()
+    # マーカーのいずれかを含めば cookie 再試行する
+    return any(marker in message for marker in _COOKIE_FALLBACK_MARKERS)
 
 
 def _detect_js_runtimes() -> dict:
@@ -857,26 +979,107 @@ def youtube_alternate_pipe_clients(
 ) -> list[str]:
     """
     パイプ再生失敗後に試す単一 player_client を返す。
-    extract 成功 client と同じ android へ戻すと bot/403 が再現するため、未使用 client を優先する。
+    互換 API。新規経路は youtube_pipe_retry_plan() を使う。
     """
     # 直前に失敗した client 名を集合化する
     failed = {str(name).strip() for name in (failed_clients or []) if name}
-    # PRIMARY → FALLBACK の順で未使用を探す
+    # default 失敗後の単一 client 候補
     ordered = list(_YOUTUBE_PLAYER_CLIENT_PRIMARY) + list(
         _YOUTUBE_PLAYER_CLIENT_FALLBACK
     )
-    # 失敗済みでない最初の client を単一指定で返す
+    # 失敗済みでない最初の対応 client を単一指定で返す
     for client in ordered:
+        # 未知 client は飛ばす
+        if not _client_spec_supported([client]):
+            # 次候補へ
+            continue
         # 既にパイプで落ちた client は飛ばす
         if client not in failed:
             # 1 client だけ返す（複数混在を避ける）
             return [client]
-    # 候補を使い切った場合は FALLBACK 先頭、無ければ android
-    if _YOUTUBE_PLAYER_CLIENT_FALLBACK:
+    # 候補を使い切った場合は対応済み FALLBACK、無ければ android
+    if _YOUTUBE_PLAYER_CLIENT_FALLBACK and _client_spec_supported(
+        list(_YOUTUBE_PLAYER_CLIENT_FALLBACK)
+    ):
         # 静的 FALLBACK を複製して返す
         return list(_YOUTUBE_PLAYER_CLIENT_FALLBACK)
     # 最終手段
     return ["android"]
+
+
+def _pipe_combo_key(
+    clients: Optional[list[str]],
+    use_cookies: bool,
+) -> tuple[Optional[tuple[str, ...]], bool]:
+    """試行済み判定用に client 列と cookie 有無を正規化する。"""
+    # 未指定は default として None キーにする
+    client_key = tuple(str(name) for name in clients) if clients else None
+    # cookie は bool に揃える
+    return client_key, bool(use_cookies)
+
+
+def youtube_pipe_retry_plan(
+    tried: Optional[list[tuple[Optional[list[str]], bool]]] = None,
+) -> list[tuple[Optional[list[str]], bool]]:
+    """
+    パイプ失敗時に試す組み合わせ列を返す。
+    例: default・cookie 無し → default・cookie 有り → 代替 client・cookie 無し。
+    mweb + cookie は入れず、試行済み組み合わせも繰り返さない。
+    """
+    # 試行済みキー集合
+    seen = {
+        _pipe_combo_key(clients, cookies)
+        for clients, cookies in (tried or [])
+    }
+    # 候補列を組み立てる
+    planned: list[tuple[Optional[list[str]], bool]] = []
+    # 基本順: default cookie 無し、default cookie 有り、除外 default、単一 client cookie 無し
+    candidates: list[tuple[Optional[list[str]], bool]] = [
+        (None, False),
+        (None, True),
+        (["default", "-web_embedded"], False),
+        (["android"], False),
+        (["tv_samsung"], False),
+        (["visionos"], False),
+        (["mweb"], False),
+        (["android"], True),
+    ]
+    # 候補を順に採用する
+    for clients, use_cookies in candidates:
+        # 実機が知らない client 指定は飛ばす
+        if not _client_spec_supported(clients):
+            # 次候補へ
+            continue
+        # 既知の悪い組み合わせは列に入れない
+        if _is_bad_youtube_combo(clients, use_cookies):
+            # 次候補へ
+            continue
+        # 正規化キー
+        key = _pipe_combo_key(clients, use_cookies)
+        # 試行済みは繰り返さない
+        if key in seen:
+            # 次候補へ
+            continue
+        # 採用する
+        planned.append((list(clients) if clients else None, use_cookies))
+        # 同じ計画内でも重複させない
+        seen.add(key)
+    # 未試行の組み合わせ列を返す
+    return planned
+
+
+def next_youtube_pipe_retry(
+    tried: Optional[list[tuple[Optional[list[str]], bool]]] = None,
+) -> Optional[tuple[Optional[list[str]], bool]]:
+    """未試行の次リトライ組み合わせを1件返す。無ければ None。"""
+    # 計画列の先頭を取る
+    plan = youtube_pipe_retry_plan(tried)
+    # 候補が無ければ打ち切り
+    if not plan:
+        # リトライ不可
+        return None
+    # 次の1件を返す
+    return plan[0]
 
 
 def build_ytdlp_pipe_command(
@@ -897,10 +1100,10 @@ def build_ytdlp_pipe_command(
     section_start_seconds > 0 のときは --download-sections で途中から取り、
     長時間曲の途中再開で先頭から再取得しないようにする。
     """
-    # 未指定なら一次候補の先頭1件だけを使う（複数client混在を防ぐ）
-    clients = player_clients or [_YOUTUBE_PLAYER_CLIENT_PRIMARY[0]]
-    # CLI 向けにカンマ区切りへ変換する
-    client_arg = ",".join(clients)
+    # 未指定なら yt-dlp default を使い、web_embedded 固定へ戻さない
+    clients = list(player_clients) if player_clients else None
+    # CLI 向けにカンマ区切りへ変換する（default 時は空）
+    client_arg = ",".join(clients) if clients else "default"
     # 抽出が選んだ単一の音声 ID だけを優先し、映像 ID は捨てる
     safe_format = _sanitize_pipe_format_spec(format_spec)
     # 捨てた指定は運用ログに残す（best や 137+251 が来ていた証拠）
@@ -965,7 +1168,11 @@ def build_ytdlp_pipe_command(
         "ejs:github",
         # extract API 側と同様に player_js_variant=tv を付け、CLI 再抽出だけの bot 検出を減らす
         "--extractor-args",
-        f"youtube:player_client={client_arg};player_js_variant=tv",
+        (
+            f"youtube:player_client={client_arg};player_js_variant=tv"
+            if clients
+            else "youtube:player_js_variant=tv"
+        ),
     ]
     # 途中再開時はセクション指定で先頭からの再パイプを避ける
     if section_start > 0.5:
@@ -1025,14 +1232,164 @@ def _extract_once(opts: dict, url: str, *, download: bool):
     return info, opts, cookiejar
 
 
-def _entry_has_playable_url(info: Optional[dict]) -> bool:
-    """抽出結果に再生可能な URL があるか判定する。"""
-    # 情報が無い場合は再生不可とする
+def _codec_present(value: Any) -> bool:
+    """コーデック文字列が実在するか。none / 空は無し。"""
+    # 文字列以外は無し
+    if not isinstance(value, str):
+        # コーデック無し
+        return False
+    # none と空白は無し
+    return value.strip() not in ("", "none")
+
+
+def _is_storyboard_format(fmt: dict) -> bool:
+    """storyboard / mhtml / コーデック無し形式か。"""
+    # format_id を文字列化する
+    format_id = str(fmt.get("format_id") or "")
+    # protocol を小文字化する
+    protocol = str(fmt.get("protocol") or "").lower()
+    # sb* と mhtml は再生対象外
+    if format_id.startswith("sb") or protocol == "mhtml":
+        # storyboard
+        return True
+    # 音声も映像も無い形式は再生に使えない
+    if not _codec_present(fmt.get("acodec")) and not _codec_present(fmt.get("vcodec")):
+        # コーデック無し
+        return True
+    # 通常フォーマット
+    return False
+
+
+def _format_has_media_url(fmt: dict) -> bool:
+    """実 url または manifest_url があり、DRM でないか。"""
+    # DRM は除外する
+    if fmt.get("has_drm"):
+        # URL があっても使わない
+        return False
+    # 直接 URL か manifest があれば可
+    return bool(fmt.get("url") or fmt.get("manifest_url"))
+
+
+def _extract_info_entry(info: Optional[dict]) -> Optional[dict]:
+    """プレイリストなら先頭、単体なら info 自体を返す。"""
+    # 情報が無ければ None
     if not info:
+        # エントリ無し
+        return None
+    # プレイリスト先頭を優先する
+    if info.get("_type") == "playlist" and info.get("entries"):
+        # 先頭エントリ
+        entry = info.get("entries")[0]
+        # 辞書以外は無効
+        return entry if isinstance(entry, dict) else None
+    # 単体エントリ
+    return info
+
+
+def _selected_format_dicts(entry: dict) -> list[dict]:
+    """選択された requested_formats、無ければ entry 自体を返す。"""
+    # 結合前の選択結果
+    requested = [
+        item
+        for item in (entry.get("requested_formats") or [])
+        if isinstance(item, dict)
+    ]
+    # 選択結果があればそれを使う
+    if requested:
+        # requested_formats を返す
+        return requested
+    # 単一選択として entry を見る
+    return [entry]
+
+
+def _selected_audio_formats(entry: dict) -> list[dict]:
+    """選択フォーマットのうち、音声コーデックと実 URL を持つもの。"""
+    # 採用した音声フォーマット
+    selected: list[dict] = []
+    # 選択結果を走査する
+    for fmt in _selected_format_dicts(entry):
+        # storyboard は数えない
+        if _is_storyboard_format(fmt):
+            # 次へ
+            continue
+        # 音声コーデックが無ければ対象外（映像のみは不可）
+        if not _codec_present(fmt.get("acodec")):
+            # 次へ
+            continue
+        # 実 URL が無ければ SABR 欠落とみなす
+        if not _format_has_media_url(fmt):
+            # 次へ
+            continue
+        # 音声のみ、または音声付き progressive を採用する
+        selected.append(fmt)
+    # 条件を満たした選択フォーマット
+    return selected
+
+
+def _selected_audio_url(entry: dict) -> Optional[str]:
+    """選択された音声フォーマットの実 URL。無ければ None。"""
+    # 条件を満たす先頭を使う
+    for fmt in _selected_audio_formats(entry):
+        # 直接 URL を優先する
+        url = fmt.get("url") or fmt.get("manifest_url")
+        # 文字列なら返す
+        if isinstance(url, str) and url.strip():
+            # 署名付き URL 本体
+            return url
+    # 音声 URL 無し
+    return None
+
+
+def _info_has_format_list(info: Optional[dict]) -> bool:
+    """詳細抽出で formats / requested_formats が載っているか。"""
+    # エントリを取る
+    entry = _extract_info_entry(info)
+    # エントリが無ければ False
+    if not entry:
+        # format 一覧無し
+        return False
+    # どちらかがあれば詳細抽出とみなす
+    return bool(entry.get("formats") or entry.get("requested_formats"))
+
+
+def _legacy_entry_has_playable_url(entry: dict) -> bool:
+    """フラット抽出やニコニコ向けの従来判定。formats が無いときの互換。"""
+    # DRM は不可
+    if entry.get("has_drm"):
         # 再生不可
         return False
-    # プレイリストなら先頭エントリ、単体なら info 自体を対象にする
-    entry = info.get("entries")[0] if info.get("_type") == "playlist" and info.get("entries") else info
+    # 直接 URL があれば可（フラットの webpage URL を含む）
+    if entry.get("url"):
+        # 再生可能扱い
+        return True
+    # requested_formats のいずれかに URL があれば可
+    requested = entry.get("requested_formats") or []
+    # 1件でも実 URL があれば可
+    if any(
+        (item.get("url") or item.get("manifest_url")) and not item.get("has_drm")
+        for item in requested
+        if isinstance(item, dict)
+    ):
+        # 再生可能
+        return True
+    # formats 一覧のどれかに URL があれば可
+    formats = entry.get("formats") or []
+    # 従来どおり1件でもあれば可
+    return any(
+        (item.get("url") or item.get("manifest_url")) and not item.get("has_drm")
+        for item in formats
+        if isinstance(item, dict)
+    )
+
+
+def _entry_has_playable_url(
+    info: Optional[dict],
+    *,
+    require_selected_audio: bool = False,
+) -> bool:
+    """抽出結果に再生可能な URL があるか判定する。"""
+    # エントリを取り出す
+    entry = _extract_info_entry(info)
     # エントリが空なら再生不可
     if not entry:
         # 再生不可
@@ -1041,28 +1398,33 @@ def _entry_has_playable_url(info: Optional[dict]) -> bool:
     if entry.get("has_drm"):
         # DRM形式を成功扱いしない。
         return False
-    # 直接のストリーム URL があれば再生可能
-    if entry.get("url") and not entry.get("has_drm"):
-        # 再生可能
-        return True
-    # 結合前の requested_formats に実 URL があるか見る
-    requested = entry.get("requested_formats") or []
-    # いずれかに url / manifest_url があれば可
-    if any(
-        (f.get("url") or f.get("manifest_url")) and not f.get("has_drm")
-        for f in requested
-        if isinstance(f, dict)
-    ):
-        # 再生可能
-        return True
-    # formats 一覧に実 URL があるか見る（SABR-only で URL 無しのダミーは除外）
-    formats = entry.get("formats") or []
-    # 実 URL 付きフォーマットが1つでもあれば可
-    return any(
-        (f.get("url") or f.get("manifest_url")) and not f.get("has_drm")
-        for f in formats
-        if isinstance(f, dict)
-    )
+    # YouTube 詳細抽出では、選択された音声フォーマットの実 URL だけを見る
+    if require_selected_audio:
+        # storyboard や映像のみの URL では成功にしない
+        return bool(_selected_audio_formats(entry))
+    # formats が無いフラット結果などは従来判定を残す
+    return _legacy_entry_has_playable_url(entry)
+
+
+def _selected_format_log_fields(info: Optional[dict]) -> dict:
+    """extract OK ログ用に、選択 format の要約を作る。署名付き URL は出さない。"""
+    # エントリを取る
+    entry = _extract_info_entry(info) or {}
+    # 選択フォーマット
+    selected = _selected_format_dicts(entry) if entry else []
+    # 先頭の選択結果を代表にする
+    primary = selected[0] if selected else entry
+    # 音声 URL の有無
+    has_audio_url = bool(_selected_audio_formats(entry)) if entry else False
+    # ログ用の安全な要約
+    return {
+        "format_id": primary.get("format_id") or entry.get("format_id"),
+        "acodec": primary.get("acodec") or entry.get("acodec"),
+        "vcodec": primary.get("vcodec") or entry.get("vcodec"),
+        "protocol": primary.get("protocol") or entry.get("protocol"),
+        "audio_url": has_audio_url,
+        "pipe_format": _selected_format_spec(entry) if entry else None,
+    }
 
 
 def _selected_format_spec(entry: dict, fallback: Optional[str] = None) -> Optional[str]:
@@ -1097,6 +1459,84 @@ def _selected_format_spec(entry: dict, fallback: Optional[str] = None) -> Option
     return None
 
 
+def _prepare_extract_trial(
+    opts: dict,
+    *,
+    fmt: str,
+    clients: Optional[list[str]],
+    use_cookies: bool,
+    resolve_stream: bool,
+) -> dict:
+    """1回分の抽出オプションを組み立てる。"""
+    # 試行用にオプションをコピーする
+    trial = opts.copy()
+    # フォーマット指定を上書きする
+    trial["format"] = fmt
+    # 再試行を速くするためスリープを無効化する
+    trial["sleep_interval"] = 0
+    # 最大スリープも切る
+    trial["max_sleep_interval"] = 0
+    # リクエスト間スリープも切る
+    trial["sleep_interval_requests"] = 0
+    # フォールバック試行中は yt-dlp 本体の冗長 ERROR を抑える
+    trial["quiet"] = True
+    # verbose デバッグ行を出さない
+    trial["verbose"] = False
+    # 警告もラッパー側 WARNING に集約するため抑止する
+    trial["no_warnings"] = True
+    # ストリーム解決では失敗を握りつぶさず例外で検知する
+    if resolve_stream:
+        # ignoreerrors を無効化して None 返却を防ぐ
+        trial["ignoreerrors"] = False
+        # フラット展開を無効化して実 URL を得る
+        trial["extract_flat"] = False
+    # Provider設定等を保持したままclientだけを更新する。
+    trial = _merge_youtube_extractor_args(trial, clients)
+    # クッキー無しモードなら関連キーを除去する
+    if not use_cookies:
+        # cookiefile を除去する
+        trial.pop("cookiefile", None)
+        # cookiesfrombrowser を除去する
+        trial.pop("cookiesfrombrowser", None)
+    # 組み立てた試行オプションを返す
+    return trial
+
+
+def _youtube_extract_attempts(
+    *,
+    has_cookies: bool,
+    cookie_less_first: bool,
+    fmt: str,
+) -> tuple[list[tuple[str, Optional[list[str]], bool]], list[tuple[str, Optional[list[str]], bool]]]:
+    """cookie 無し列と cookie 有り列を分けて返す。"""
+    # client 試行順
+    client_tries = youtube_extract_client_tries()
+    # cookie 無し候補
+    cookie_less: list[tuple[str, Optional[list[str]], bool]] = []
+    # cookie 有り候補
+    cookie_on: list[tuple[str, Optional[list[str]], bool]] = []
+    # client ごとに組み合わせを作る
+    for clients in client_tries:
+        # cookie 無しは常に候補
+        cookie_less.append((fmt, clients, False))
+        # cookie ファイルが無ければ有り試行は作らない
+        if not has_cookies:
+            # 次 client へ
+            continue
+        # mweb + cookie は入れない
+        if _is_bad_youtube_combo(clients, True):
+            # 次 client へ
+            continue
+        # cookie 有り候補へ追加する
+        cookie_on.append((fmt, clients, True))
+    # POT 無しで cookie がある場合は、呼び出し側が cookie 先行を選べる
+    if has_cookies and not cookie_less_first:
+        # cookie 有りを先に返す用途向けに順序だけ入れ替える材料を返す
+        return cookie_on, cookie_less
+    # 通常は cookie 無し列、cookie 有り列の順
+    return cookie_less, cookie_on
+
+
 def _extract_with_fallbacks(opts: dict, url: str, *, download: bool, resolve_stream: bool = False):
     """
     yt-dlp で情報抽出する。
@@ -1111,8 +1551,58 @@ def _extract_with_fallbacks(opts: dict, url: str, *, download: bool, resolve_str
     last_error: Optional[BaseException] = None
     # 元オプションにクッキー指定があるか判定する
     has_cookies = ("cookiefile" in opts) or ("cookiesfrombrowser" in opts)
-    # クッキー有り→無しの順で試す（指定が無ければ無しのみ）
-    cookie_modes = [True, False] if has_cookies else [False]
+    # YouTube 以外は player_client を触らず、cookie 有無だけ従来順で試す
+    youtube_url = is_youtube_media_url(url) or str(url).lower().startswith("ytsearch")
+    # ニコニコ / SoundCloud 等は YouTube SABR 経路に入れない
+    if not youtube_url:
+        # cookie 有り指定なら有り→無し、無ければ無しのみ
+        non_yt_cookie_modes = [True, False] if has_cookies else [False]
+        # 各 cookie モードを試す
+        for use_cookies in non_yt_cookie_modes:
+            # 試行オプション
+            trial = opts.copy()
+            # cookie 無しなら関連キーを外す
+            if not use_cookies:
+                # cookiefile を外す
+                trial.pop("cookiefile", None)
+                # browser cookie も外す
+                trial.pop("cookiesfrombrowser", None)
+            try:
+                # 単発抽出
+                info, used_opts, cookiejar = _extract_once(
+                    trial, url, download=download
+                )
+                # 従来判定で成功なら返す
+                if info and _entry_has_playable_url(
+                    info, require_selected_audio=False
+                ):
+                    # 非 YouTube 成功
+                    return info, used_opts, cookiejar
+                # フラット結果は entries / id があればメタデータ成功
+                if info and (
+                    info.get("entries") or info.get("id") or info.get("title")
+                ):
+                    # メタデータ取得としては成功
+                    return info, used_opts, cookiejar
+            except Exception as e:
+                # 永続失敗はユーザー向け例外へ
+                if _is_non_retryable_extractor_error(e):
+                    # 変換して送出
+                    _raise_unsupported_media(url, e)
+                # 例外を保持して次の cookie モードへ
+                last_error = e
+                # 次へ
+                continue
+        # 例外があれば再送出
+        if last_error is not None:
+            # 呼び出し元へ渡す
+            raise last_error
+        # 結果が空なら従来どおり None
+        return None, opts, None
+    # PO Token provider の有無（cookie フォールバック条件に使う）
+    pot_active = bool(_bgutil_provider_base_url)
+    # SABR 回避のため、YouTube は常に cookie 無しを先に試す
+    cookie_less_first = True
     # フォールバック開始時に cookie 有無を1回だけ明示する
     if not has_cookies:
         logger.warning(
@@ -1126,32 +1616,44 @@ def _extract_with_fallbacks(opts: dict, url: str, *, download: bool, resolve_str
             opts.get("cookiefile"),
             url,
         )
-    # ストリーム解決時は全 format 候補、それ以外も最低2候補は試す
-    # （SABR 等で先頭 format だけ空になるケースへの保険）
-    format_tries = _FORMAT_TRIES if resolve_stream else _FORMAT_TRIES[:2]
-    # まず「現在の opts そのまま」を1回試し、失敗時のみフォールバックする
-    primary_attempts: list[tuple[str, Optional[list[str]], bool]] = []
-    # プライマリ: 呼び出し元 format + 呼び出し元 client + クッキー有り
+    # format は音声優先の先頭候補だけを使い、試行数を抑える
     primary_fmt = opts.get("format") or _FORMAT_TRIES[0]
-    primary_clients: Optional[list[str]] = None
-    # 既存 extractor_args から player_client を取り出す
-    existing_args = opts.get("extractor_args") or {}
-    existing_yt = existing_args.get("youtube") or {}
-    if existing_yt.get("player_client"):
-        # 既存指定をプライマリクライアントとする
-        primary_clients = list(existing_yt["player_client"])
-    # プライマリ試行を先頭に入れる
-    primary_attempts.append((primary_fmt, primary_clients, has_cookies))
-    # フォールバック候補を追加する（重複は後でスキップ）
-    for use_cookies in cookie_modes:
-        for clients in _YOUTUBE_PLAYER_CLIENT_TRIES:
-            for fmt in format_tries:
-                primary_attempts.append((fmt, clients, use_cookies))
-
+    # cookie 無し列と cookie 有り列
+    first_wave, second_wave = _youtube_extract_attempts(
+        has_cookies=has_cookies,
+        cookie_less_first=cookie_less_first,
+        fmt=primary_fmt,
+    )
+    # 実行する試行列。最初は first_wave だけ
+    pending: list[tuple[str, Optional[list[str]], bool]] = list(first_wave)
+    # cookie フォールバックを既に足したか
+    cookie_wave_added = False
+    # POT が無く cookie がある場合、first_wave が cookie 有りになる
+    if has_cookies and not cookie_less_first:
+        # この場合 second_wave は cookie 無しなので、失敗時に足す
+        cookie_wave_added = True
     # 試行済みキーを記録して重複実行を避ける
     seen: set[tuple] = set()
+    # 試行回数
+    attempts_done = 0
+    # 1行サマリ用
+    attempt_summaries: list[str] = []
+    # cookie フォールバックが必要になったか
+    need_cookie_fallback = has_cookies and not cookie_less_first
     # 各候補を順に試す
-    for fmt, clients, use_cookies in primary_attempts:
+    while pending:
+        # 上限に達したら打ち切る
+        if attempts_done >= _EXTRACT_MAX_ATTEMPTS:
+            # 打ち切りを残す
+            logger.warning(
+                "yt-dlp extract hit attempt cap (%s) for %s",
+                _EXTRACT_MAX_ATTEMPTS,
+                url,
+            )
+            # ループ終了
+            break
+        # 先頭候補を取り出す
+        fmt, clients, use_cookies = pending.pop(0)
         # 重複キーを作る
         key = (fmt, tuple(clients) if clients else None, use_cookies)
         # 既に試していればスキップする
@@ -1160,56 +1662,68 @@ def _extract_with_fallbacks(opts: dict, url: str, *, download: bool, resolve_str
             continue
         # 試行済みに登録する
         seen.add(key)
-        # 試行用にオプションをコピーする
-        trial = opts.copy()
-        # フォーマット指定を上書きする
-        trial["format"] = fmt
-        # 再試行を速くするためスリープを無効化する
-        trial["sleep_interval"] = 0
-        trial["max_sleep_interval"] = 0
-        trial["sleep_interval_requests"] = 0
-        # フォールバック試行中は yt-dlp 本体の冗長 ERROR を抑える
-        trial["quiet"] = True
-        # verbose デバッグ行を出さない
-        trial["verbose"] = False
-        # 警告もラッパー側 WARNING に集約するため抑止する
-        trial["no_warnings"] = True
-        # ストリーム解決では失敗を握りつぶさず例外で検知する
-        if resolve_stream:
-            # ignoreerrors を無効化して None 返却を防ぐ
-            trial["ignoreerrors"] = False
-            # フラット展開を無効化して実 URL を得る
-            trial["extract_flat"] = False
-        # Provider設定等を保持したままclientだけを更新する。
-        trial = _merge_youtube_extractor_args(trial, clients)
-        # クッキー無しモードなら関連キーを除去する
-        if not use_cookies:
-            # cookiefile を除去する
-            trial.pop("cookiefile", None)
-            # cookiesfrombrowser を除去する
-            trial.pop("cookiesfrombrowser", None)
+        # 試行回数を進める
+        attempts_done += 1
+        # 試行オプションを組み立てる
+        trial = _prepare_extract_trial(
+            opts,
+            fmt=fmt,
+            clients=clients,
+            use_cookies=use_cookies,
+            resolve_stream=resolve_stream,
+        )
         try:
             # 単発抽出を実行する
             info, used_opts, cookiejar = _extract_once(trial, url, download=download)
+            # YouTube は formats がある詳細結果なら選択音声 URL を必須にする
+            require_audio = bool(
+                resolve_stream or _info_has_format_list(info)
+            )
+            # フラットのプレイリスト展開は従来判定を残す
+            if info and info.get("_type") == "playlist" and not resolve_stream:
+                # プレイリスト索引は音声 URL を要求しない
+                require_audio = False
             # 再生可能な URL が取れたか判定する
-            if _entry_has_playable_url(info):
+            if _entry_has_playable_url(info, require_selected_audio=require_audio):
+                # 選択 format の要約（署名 URL は含めない）
+                fields = _selected_format_log_fields(info)
                 # 成功した組み合わせを INFO ログへ残す
                 logger.info(
-                    "yt-dlp extract OK: format=%s clients=%s cookies=%s url=%s",
+                    "yt-dlp extract OK: format=%s clients=%s cookies=%s "
+                    "selected=%s acodec=%s vcodec=%s protocol=%s "
+                    "audio_url=%s pipe_format=%s url=%s",
                     fmt,
                     clients or "default",
                     use_cookies,
+                    fields.get("format_id"),
+                    fields.get("acodec"),
+                    fields.get("vcodec"),
+                    fields.get("protocol"),
+                    fields.get("audio_url"),
+                    fields.get("pipe_format"),
                     url,
+                )
+                # 試行サマリも1行で残す
+                attempt_summaries.append(
+                    f"{clients or 'default'}|cookies={use_cookies}|ok"
+                )
+                logger.info(
+                    "yt-dlp extract attempts: %s",
+                    "; ".join(attempt_summaries),
                 )
                 # 成功結果を返す
                 return info, used_opts, cookiejar
             # URL が無い場合は警告して次候補へ進む
             logger.warning(
-                "yt-dlp returned no playable URL "
+                "yt-dlp returned no playable audio URL "
                 "(format=%s clients=%s cookies=%s); trying next",
                 fmt,
                 clients or "default",
                 use_cookies,
+            )
+            # サマリへ音声 URL 無しを残す
+            attempt_summaries.append(
+                f"{clients or 'default'}|cookies={use_cookies}|no-audio-url"
             )
         # 抽出失敗を捕捉して次の候補へ進む
         except Exception as e:
@@ -1221,6 +1735,10 @@ def _extract_with_fallbacks(opts: dict, url: str, *, download: bool, resolve_str
                 _raise_unsupported_media(url, e)
             # 例外を保持する
             last_error = e
+            # ログイン / bot / 年齢制限なら cookie フォールバックを許可する
+            if has_cookies and _needs_cookie_fallback(e):
+                # cookie 有り試行へ進む根拠にする
+                need_cookie_fallback = True
             # 失敗内容を警告ログへ残す（スタックは出さない）
             logger.warning(
                 "yt-dlp extract failed (format=%s clients=%s cookies=%s): %s",
@@ -1229,8 +1747,28 @@ def _extract_with_fallbacks(opts: dict, url: str, *, download: bool, resolve_str
                 use_cookies,
                 e,
             )
-            # 次の組み合わせへ進む
-            continue
+            # サマリへエラー種別を残す
+            attempt_summaries.append(
+                f"{clients or 'default'}|cookies={use_cookies}|{type(e).__name__}"
+            )
+        # cookie 無し波が尽きたら、条件を満たすときだけ cookie 波を足す
+        if (
+            not pending
+            and not cookie_wave_added
+            and second_wave
+            and (need_cookie_fallback or not pot_active)
+        ):
+            # cookie 有り候補を後ろへ足す
+            pending.extend(second_wave)
+            # 二重追加を防ぐ
+            cookie_wave_added = True
+    # 失敗時も試行サマリを残す
+    if attempt_summaries:
+        # 1行サマリ
+        logger.warning(
+            "yt-dlp extract attempts: %s",
+            "; ".join(attempt_summaries),
+        )
     # 全候補失敗時、最後の例外があれば再送出する
     if last_error is not None:
         # 最終失敗のみ ERROR で残す
@@ -1283,10 +1821,9 @@ COMMON_YTDL_OPTS: dict = {
     "socket_timeout": 20,
     # プレイリスト展開を必要時にオンデマンドで読み込む設定
     "lazy_playlist": True,
-    # YouTube: 音声 https が取れる web_embedded を単独指定する。
+    # YouTube: player_client は未指定にし、yt-dlp 側の現行 default セットを使う。
     "extractor_args": {
         "youtube": {
-            "player_client": [_YOUTUBE_PLAYER_CLIENT_PRIMARY[0]],
             "player_js_variant": ["tv"],
         }
     },
@@ -1628,13 +2165,23 @@ async def ensure_stream(track: Track, ytdl_opts_override: Optional[dict] = None)
             entry_to_use,
             used_opts.get("format"),
         )
+        # 選択された音声フォーマットの実 URL を取る
+        audio_url = _selected_audio_url(entry_to_use)
+        # YouTube で音声 URL が無い結果は stream_url として確定しない
+        if is_youtube_media_url(track.url) and not audio_url:
+            # pipe_format が無く音声 URL も無い場合は抽出失敗
+            raise RuntimeError(
+                f"音声ストリームURLを取得できませんでした（SABR 等で URL 欠落）。URL: {track.url}"
+            )
+        # 音声 URL があればそれを stream_url にする（storyboard URL を載せない）
+        resolved_stream_url = audio_url or temp_track.stream_url
         # 実際に成功した player_client 列を extractor_args から取り出す
         used_clients = ((used_opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client")
         # クッキーを使った抽出だったかどうかを判定する
         used_cookies = ("cookiefile" in used_opts) or ("cookiesfrombrowser" in used_opts)
         # 再生に必要なストリームURL、メタデータ、再生時間、パイプ用ヒントをタプルで返す
         return (
-            temp_track.stream_url,
+            resolved_stream_url,
             temp_track.http_headers,
             temp_track.thumbnail,
             temp_track.uploader,

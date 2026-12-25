@@ -47,6 +47,13 @@ try:
         split_prefix_play_text,
         youtube_pipe_use_cookies,
         youtube_alternate_pipe_clients,
+        next_youtube_pipe_retry,
+        YOUTUBE_PIPE_RETRY_LIMIT,
+    )
+    from MOMOKA.music.playback_guard import (
+        note_no_audio_failure,
+        queue_consumption_halted,
+        reset_playback_guard,
     )
     from MOMOKA.music.error.errors import MusicCogExceptionHandler
     from MOMOKA.music.plugins.audio_mixer import AudioMixer, MusicAudioSource
@@ -81,6 +88,11 @@ except ImportError as e:
     split_prefix_play_text = None
     youtube_pipe_use_cookies = None
     youtube_alternate_pipe_clients = None
+    next_youtube_pipe_retry = None
+    YOUTUBE_PIPE_RETRY_LIMIT = 3
+    note_no_audio_failure = None
+    queue_consumption_halted = None
+    reset_playback_guard = None
     MusicCogExceptionHandler = None
     AudioMixer = None
     MusicAudioSource = None
@@ -1538,34 +1550,51 @@ class MusicCog(commands.Cog, name="music_cog"):
                     if state.is_playing:
                         return
 
-            # NO audio + 403/途中切断などなら同一曲を 1 回だけ代替 client でリトライする
+            # NO audio なら YouTube 同一曲を組み合わせ列で最大数回リトライする
+            retry_limit = int(YOUTUBE_PIPE_RETRY_LIMIT or 3)
             should_retry_stream = (
                 finished_source is not None
                 and getattr(finished_source, "no_audio_failure", False)
-                and (
-                    getattr(finished_source, "http_forbidden_failure", False)
-                    or getattr(finished_source, "stream_retryable_failure", False)
-                )
                 and finished_track is not None
-                and state.stream_403_retries < 1
+                and state.stream_403_retries < retry_limit
                 and can_client_fallback
             )
-            # ストリーム失敗リトライ経路
-            if should_retry_stream:
+            # ストリーム失敗リトライ経路（再入せず同一曲で組み合わせを回す）
+            while should_retry_stream:
+                # 未試行の次組み合わせを取る
+                next_combo = None
+                if next_youtube_pipe_retry is not None:
+                    # 試行済みを除いた先頭
+                    next_combo = next_youtube_pipe_retry(
+                        getattr(state, "pipe_tried_combos", None)
+                    )
+                # 候補が尽きたらループを抜ける
+                if next_combo is None:
+                    # これ以上の組み合わせは無い
+                    break
                 # リトライ回数を加算する
                 state.stream_403_retries += 1
                 # 再生中フラグを下ろして再起動可能にする
                 state.is_playing = False
                 # トラッキングをリセットする
                 state.reset_playback_tracking()
+                # 次に使う client / cookie を控える
+                retry_clients, retry_cookies = next_combo
+                # 試行済みへ先に積む（同じ組み合わせの再実行を防ぐ）
+                state.pipe_tried_combos.append(
+                    (list(retry_clients) if retry_clients else None, bool(retry_cookies))
+                )
                 # リトライ開始をログする
                 logger.warning(
-                    "Guild %s: Retrying '%s' once after stream failure / NO audio "
-                    "(attempt %s, fallback player_client + cookies, "
+                    "Guild %s: Retrying '%s' after stream failure / NO audio "
+                    "(attempt %s/%s, clients=%s cookies=%s, "
                     "forbidden=%s retryable=%s)",
                     guild_id,
                     finished_track.title,
                     state.stream_403_retries,
+                    retry_limit,
+                    retry_clients or "default",
+                    retry_cookies,
                     getattr(finished_source, "http_forbidden_failure", False),
                     getattr(finished_source, "stream_retryable_failure", False),
                 )
@@ -1578,20 +1607,27 @@ class MusicCog(commands.Cog, name="music_cog"):
                         spent_mixer.stop()
                     except Exception:
                         pass
-                # 同一曲をフォールバック client で再再生する
+                # 同一曲を次の組み合わせで再再生する
                 await self._play_next_song(
                     guild_id,
                     retry_track=finished_track,
                     use_fallback_clients=True,
+                    pipe_retry_clients=retry_clients,
+                    pipe_retry_cookies=retry_cookies,
                 )
                 # リトライ成功（再生開始）ならここで終了する
                 if state.is_playing:
                     # 成功時は失敗処理へ落とさない
                     return
-                # リトライも失敗: _play_next_song 内の再入は抑止されるため、
+                # 上限に達したら打ち切る
+                if state.stream_403_retries >= retry_limit:
+                    # ループ終了
+                    break
+            # リトライを試みたが再生できなかった場合だけ警告する
+            if should_retry_stream and not state.is_playing:
                 # ここで NO audio 失敗処理へフォールスルーして状態を必ず復旧する
                 logger.warning(
-                    "Guild %s: Fallback retry for '%s' also failed; "
+                    "Guild %s: Fallback retries for '%s' exhausted; "
                     "recovering playback state",
                     guild_id,
                     finished_track.title,
@@ -1621,6 +1657,42 @@ class MusicCog(commands.Cog, name="music_cog"):
                     title=getattr(finished_track, "title", None),
                     detail="No audio produced (stream unavailable).",
                 )
+                # 連続失敗を数え、閾値ならキュー消費を止める
+                halt_queue = False
+                if note_no_audio_failure is not None:
+                    # 3 曲連続で停止
+                    halt_queue = bool(note_no_audio_failure(state))
+                # ブレーカー作動時は残キューを保持して通知する
+                if halt_queue:
+                    # 失敗曲は current から外す
+                    state.current_track = None
+                    # 再生位置を戻す
+                    state.reset_playback_tracking()
+                    # 停止中フラグは既に立っている
+                    logger.warning(
+                        "Guild %s: Halting queue after %s consecutive NO audio failures; "
+                        "remaining=%s",
+                        guild_id,
+                        getattr(state, "consecutive_no_audio_failures", 0),
+                        state.queue.qsize(),
+                    )
+                    # ユーザーへ再開方法を通知する
+                    halt_text = self._format_ui_load_error(
+                        url=getattr(finished_track, "url", None),
+                        title=getattr(finished_track, "title", None),
+                        detail=(
+                            "Playback paused after consecutive stream failures. "
+                            "Queue was kept. Use /play to resume."
+                        ),
+                    )
+                    # 専用パネルで通知し、次曲へは進まない
+                    await self._present_playback_load_error(
+                        guild_id,
+                        halt_text,
+                        has_next_in_queue=False,
+                    )
+                    # キューは消さない
+                    return
                 # 次曲が無ければ専用パネル、あれば次曲 UI 下へバナー
                 should_continue = await self._present_playback_load_error(
                     guild_id,
@@ -2006,6 +2078,8 @@ class MusicCog(commands.Cog, name="music_cog"):
         retry_track: Optional[Track] = None,
         use_fallback_clients: bool = False,
         force_current: bool = False,
+        pipe_retry_clients: Optional[list] = None,
+        pipe_retry_cookies: Optional[bool] = None,
     ):
         # 内部再生処理では状態を新規作成しない
         state = self.get_existing_guild_state(guild_id)
@@ -2013,6 +2087,15 @@ class MusicCog(commands.Cog, name="music_cog"):
             return
 
         if state.is_playing and not seek_seconds > 0 and retry_track is None and not force_current:
+            return
+        # 連続失敗ブレーカー作動中はキューを消費しない
+        if (
+            queue_consumption_halted is not None
+            and queue_consumption_halted(state)
+            and retry_track is None
+            and not force_current
+        ):
+            # 残キューを保持したまま戻る
             return
 
         is_seek_operation = seek_seconds > 0
@@ -2101,6 +2184,8 @@ class MusicCog(commands.Cog, name="music_cog"):
             state.stream_403_retries = 0
             # 途中再開カウンタもゼロに戻す
             state.mid_stream_retries = 0
+            # 新しい曲ではパイプ試行済み組み合わせを捨てる
+            state.pipe_tried_combos = []
 
         state.is_playing = True
         state.is_paused = False
@@ -2176,22 +2261,30 @@ class MusicCog(commands.Cog, name="music_cog"):
                 # （YouTube パイプは MusicAudioSource 内で --download-sections を使う）
                 ffmpeg_before_opts = f"-ss {seek_seconds} {ffmpeg_before_opts}"
 
-            # フォールバック時は失敗 client に引き戻さず、代替 client を強制する
-            if use_fallback_clients and pipe_clients:
-                # パイプ CLI だけ client を切り替える
+            # 明示リトライ組み合わせがあればそれを最優先する（clients=None は default）
+            if use_fallback_clients and pipe_retry_cookies is not None:
+                # 計画列が指定した client（None は default）
+                resolved_clients = (
+                    list(pipe_retry_clients) if pipe_retry_clients else None
+                )
+            elif use_fallback_clients and pipe_clients:
+                # 互換: 旧フォールバック client
                 resolved_clients = list(pipe_clients)
             else:
                 # 通常は ensure_stream で成功した player_client 列を最優先で使う
-                resolved_clients = (
-                    getattr(track_to_play, "pipe_player_clients", None) or pipe_clients
-                )
+                # None は yt-dlp default を意味し、web_embedded 固定へ戻さない
+                hinted_clients = getattr(track_to_play, "pipe_player_clients", None)
+                resolved_clients = hinted_clients if hinted_clients else pipe_clients
 
-            # cookie: 初回は extract 成功ヒントを優先し、再試行だけ強制オン
-            if use_fallback_clients and youtube_pipe_use_cookies is not None:
-                # bot / 403 再試行では cookie を必ず載せる
+            # cookie: リトライ計画があればそれを使い、初回は extract 成功ヒントを優先する
+            if use_fallback_clients and pipe_retry_cookies is not None:
+                # 組み合わせ列が決めた cookie 有無
+                resolved_pipe_cookies = bool(pipe_retry_cookies)
+            elif use_fallback_clients and youtube_pipe_use_cookies is not None:
+                # 計画が無い互換経路だけ従来の retry cookie 方針
                 resolved_pipe_cookies = youtube_pipe_use_cookies(retry=True)
             elif getattr(track_to_play, "pipe_use_cookies", None) is not None:
-                # extract が成功した cookie 有無をパイプへ引き継ぐ
+                # extract が音声 URL 付きで成功した cookie 有無をパイプへ引き継ぐ
                 resolved_pipe_cookies = bool(track_to_play.pipe_use_cookies)
             elif youtube_pipe_use_cookies is not None:
                 # ヒントが無いときだけ従来の既定（PO Token 有無）に従う
@@ -2199,6 +2292,15 @@ class MusicCog(commands.Cog, name="music_cog"):
             else:
                 # ラッパー未ロード時は未指定
                 resolved_pipe_cookies = None
+            # 今回使った組み合わせを試行済みへ残す
+            if track_is_youtube:
+                # 同じ組み合わせの再試行を防ぐ
+                state.pipe_tried_combos.append(
+                    (
+                        list(resolved_clients) if resolved_clients else None,
+                        bool(resolved_pipe_cookies),
+                    )
+                )
 
             # YouTube は yt-dlp パイプ再生（googlevideo 直読みは 403 になる）
             source = MusicAudioSource(
@@ -2252,6 +2354,9 @@ class MusicCog(commands.Cog, name="music_cog"):
                 # キャンセルを伝播する
                 raise
             # プライム失敗は NO-audio と同じ扱いでソースを捨てる
+            if primed_ok and reset_playback_guard is not None:
+                # 実音が取れたら連続失敗カウンタを戻す
+                reset_playback_guard(state)
             if not primed_ok:
                 # 外側の play_next 早期 return ガードを外す
                 state.is_playing = False
@@ -3334,6 +3439,10 @@ class MusicCog(commands.Cog, name="music_cog"):
         async with state.play_lock:
             if not state.is_playing:
                 state.stopping = False
+                # /play でブレーカーを解除し、保持していたキューから再開できるようにする
+                if reset_playback_guard is not None:
+                    # 連続失敗カウンタと停止フラグを戻す
+                    reset_playback_guard(state)
                 # /play の応答を再生パネルにする。候補一覧は残さない。
                 await self._play_next_song(
                     ctx.guild.id,

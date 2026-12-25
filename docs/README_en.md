@@ -68,7 +68,7 @@ Mention `@PLANA` or `@ARONA` to chat. **In DMs, no mention is required** — pla
 ### 2. Music Playback
 
 Both bots can play in voice channels (queue, loop, shuffle, etc.).
-On stream failures (HTTP 403 / NO audio / YouTube bot challenges, etc.), an error panel is shown and `current_track` is cleared so the next `/play` is not stuck. YouTube-only: one retry with an alternate `player_client` (not the one that just failed) plus cookies (not applied to NicoNico and other non-YouTube sources). If pipe-side yt-dlp exits first, empty FFmpeg waits are aborted and the process tree is reaped before retry.
+On stream failures (HTTP 403 / NO audio / YouTube bot challenges / SABR missing audio URLs, etc.), an error panel is shown and `current_track` is cleared so the next `/play` is not stuck. YouTube extraction succeeds only when the selected audio format has a real URL. When a PO Token provider is active, cookie-less yt-dlp default clients are tried first. Pipe failures retry the same track with up to 3 client/cookie combinations (`mweb` + cookies is skipped). After 3 consecutive NO audio failures, queue consumption stops and the remaining queue is kept until the next `/play` (not applied to NicoNico and other non-YouTube sources). If pipe-side yt-dlp exits first, empty FFmpeg waits are aborted and the process tree is reaped before retry.
 If a long track (often 1h+) is cut mid-stream by CDN/pipe expiry, the bot does **not** treat it as queue end / VC leave: it auto-resumes the same track from the current position up to 5 times (YouTube pipe uses `--download-sections` for mid-track resume).
 They **cannot share the same VC at once** (load control): if one bot is already connected, the other is refused. If both are already in the same channel, **ARONA (companion) disconnects** and PLANA stays.
 
@@ -537,8 +537,9 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 4. Confirm `http://127.0.0.1:4416/ping` reports version `1.3.1`
 5. If the Provider build is missing, install Node.js 20+ and rerun `startMOMOKA.bat`
 6. If `tv client ... DRM protected` appears, confirm the current MOMOKA-managed yt-dlp process is being used
-7. `Voice WS timeout; reconnecting in …` (WARN) is a transient discord.py voice WS disconnect with auto-reconnect; ignore if playback resumes. If it loops, check the network
-8. Ensure the bot is not server-muted and has Speak permission (server deafen alone should not block playback)
+7. If tracks skip about every 2 seconds after `missing a URL` / SABR warnings, check TTS+Music logs for `audio_url=` and `yt-dlp extract attempts:`. A queue paused after consecutive failures resumes with `/play`
+8. `Voice WS timeout; reconnecting in …` (WARN) is a transient discord.py voice WS disconnect with auto-reconnect; ignore if playback resumes. If it loops, check the network
+9. Ensure the bot is not server-muted and has Speak permission (server deafen alone should not block playback)
 
 ### Image generation fails
 
