@@ -71,6 +71,10 @@ _ALLOWED_LOG_LEVELS = frozenset(
 _MAX_LINES_LIMIT = 50_000
 # WS 接続直後に送る直近ログ件数
 _RECENT_LOG_BACKLOG = 300
+# recent_logs / SSE のバイト予算
+_RECENT_LOG_BYTE_BUDGET = 512 * 1024
+# WS 送信タイムアウト秒
+_WS_SEND_TIMEOUT_SEC = 2.0
 # このモジュール用ロガー（GUI キュー経由で観測可能）
 _logger = logging.getLogger(__name__)
 
@@ -381,6 +385,11 @@ def create_host_gui_app(
             }
             # 購読者が居なくても直近へ残す（接続直後の穴埋め用）
             recent_logs.append(payload)
+            # バイト予算を超えたら古いものから捨てる
+            recent_bytes = sum(len(str(item.get("message") or "")) for item in recent_logs)
+            while recent_logs and recent_bytes > _RECENT_LOG_BYTE_BUDGET:
+                dropped = recent_logs.popleft()
+                recent_bytes -= len(str(dropped.get("message") or ""))
             # SSE 購読者へ非ブロッキング配信
             for sse_q in list(sse_subscribers):
                 try:
@@ -396,8 +405,11 @@ def create_host_gui_app(
             # 全員へ送る
             for ws in list(subscribers):
                 try:
-                    # JSON 送信
-                    await ws.send_json(payload)
+                    # 遅い購読者は timeout で切る
+                    await asyncio.wait_for(
+                        ws.send_json(payload),
+                        timeout=_WS_SEND_TIMEOUT_SEC,
+                    )
                 except Exception:
                     # 死んだ接続
                     dead.append(ws)
@@ -627,6 +639,13 @@ def create_host_gui_app(
         """起動復元用: data/momoka_gui.log 末尾を返す。"""
         # 末尾パース
         items = load_log_history(max_lines=max_lines)
+        # イベントマーカー
+        try:
+            from MOMOKA.utilities.memory_monitor import record_event
+
+            record_event("gui_history", lines=len(items))
+        except Exception:
+            pass
         # クライアントへ
         return {"items": items, "source": "momoka_gui.log"}
 
@@ -689,6 +708,13 @@ def create_host_gui_app(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="invalid_user_id",
             )
+        # イベントマーカー
+        try:
+            from MOMOKA.utilities.memory_monitor import record_event
+
+            record_event("gui_search")
+        except Exception:
+            pass
         # 検索実行
         return search_user_data(int(user_id))
 
@@ -815,7 +841,10 @@ def create_host_gui_app(
             await websocket.send_json({"type": "auth_ok"})
             # 接続前に落ちた直近ログを先に流す
             for item in list(recent_logs):
-                await websocket.send_json(item)
+                await asyncio.wait_for(
+                    websocket.send_json(item),
+                    timeout=_WS_SEND_TIMEOUT_SEC,
+                )
         except Exception:
             # ACK / backlog 失敗は購読しない
             _logger.warning("Host GUI WS /logs: failed to send auth_ok/backlog")

@@ -65,7 +65,7 @@
 **EN:** Mention `@PLANA` / `@ARONA` to start a conversation, then keep chatting with replies.
 
 - **JA:** 複数モデル対応（OpenAI、Gemini、NVIDIA NIM、OpenRouter、Numes など） · **EN:** Multiple models (OpenAI, Gemini, NVIDIA NIM, OpenRouter, Numes, and more)
-- **JA:** 会話履歴、Web検索、画像理解（対応モデル） · **EN:** Conversation history, web search, and image understanding (supported models)
+- **JA:** 会話履歴、Web検索、画像理解（対応モデル）。画像は収集段階で枚数・バイト予算を掛け、深い返信チェーンの古い画像は取得しない · **EN:** Conversation history, web search, and image understanding (supported models). Images are budgeted at collection time; older turns in a deep reply chain are not downloaded
 
 ![AI Chat](https://momoka-project.com/assets/images/conversation.png)
 
@@ -115,6 +115,7 @@
 - **JA:** ゲーム統計（VALORANT、Rainbow Six Siege） · **EN:** Game trackers (VALORANT, Rainbow Six Siege)
 - **Party LFG** — **JA:** ギルド単位の4人パーティ募集（`/party`・日曜 0:00 JST リセット・**PLANA のみ**） · **EN:** Per-guild 4-player LFG (`/party`; Sunday 00:00 JST reset; **PLANA only**)
 - **Utilities** — `/help` · `/language user|guild` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
+- **JA:** 5 分間隔の `[MEM]` 定期ログで RSS・子プロセス・会話/メモリ件数・ディスク容量を記録し、GUI ログは 10MB × 5 でローテーションする · **EN:** A `[MEM]` snapshot every 5 minutes records RSS, child processes, conversation/memory counts, and disk usage; GUI logs rotate at 10MB × 5
 
 ---
 

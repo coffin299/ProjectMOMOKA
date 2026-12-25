@@ -212,7 +212,7 @@ Recommended: rate-limit `/d/*` on Cloudflare. Do not force Cloudflare Access log
    On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC, LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API (plus manual “YT / Nico cookie save” buttons). If embedding fails, a separate login window is opened. The WebView is hidden when not selected to reduce memory. Opening the Host API URL in a normal browser will not drive the Web tab — use the Host GUI from `startMOMOKA.bat`. Rebuild after `GUI_BUILD_ID` changes.  
    Log colors: `[USER_INPUT]` yellow-green, `[LLM_RESPONSE]` cyan, `[GUILD_EVENT]` blue; `[PLANA]` / `[ARONA]` tag colors unchanged. `[LLM_RESPONSE]` includes `requester_id=<Discord user id>` for search.  
    API binds `127.0.0.1` only with a startup Bearer token (**not** the future guild-admin web dashboard; do not expose in a browser).  
-   All logs append to `data/momoka_gui.txt` and `data/momoka_gui.log`. On start the GUI restores up to **10000 lines** from the `.log` tail (history across restarts, including join/leave). Clear affects the UI only.  
+   All logs append to `data/momoka_gui.txt` and `data/momoka_gui.log`, each rotating at **10MB × 5**. On start the GUI restores up to **10000 lines** from the `.log` tail (with a byte cap). Clear affects the UI only. The process emits a `[MEM]` snapshot every 5 minutes (RSS, child processes, conversation/memory counts, disk usage).
    **Log management** panel: search logs and DB (`speech_auto_join_users` / VC restart-session `requester_id`) by Discord user ID. Logs: mask selected/all (keep timestamp only in `.log`/`.txt`). DB: hard-delete selected/all. APIs: `GET /privacy/search`, `POST /privacy/logs/mask`, `POST /privacy/db/delete`.  
    On first run, `startMOMOKA.bat` auto-builds `gui-tauri` when the binary is missing, or when `gui-tauri/GUI_BUILD_ID` differs from the installed release stamp. It also prepends common cargo/npm PATH locations. Requires Rust, Node, and VS Build Tools; if missing, warns and continues without the GUI. `gui-tauri.exe` is gitignored, so other PCs must build locally. The Host GUI UI is served by FastAPI from `gui-tauri/build`; Tauri navigates to `http://127.0.0.1:<port>/?t=<token>` and loads metrics over HTTP `/snapshot` (EventSource for logs). Only the Web tab uses Tauri IPC. StatusBar `api` shows failures. Lifetime uses Job Object, parent PID, and API watchdog. Leftover Host Tauri is stopped first. Bot still runs if the GUI build fails.  
    Code: `MOMOKA/GUI/` + `gui-tauri/`. Status **Servers** is PLANA only; **VC / LLM** combine PLANA + ARONA.
@@ -245,7 +245,7 @@ Settings live under `configs/` as category YAML files. Each key is documented wi
 | `link_fix_config.yaml` | Link Fix (suppress + quote-replace social embeds, PLANA) |
 | `count_config.yaml` | Server-count posting to bot lists (top.gg, Void Bots, DEL, etc., PLANA) |
 | `utilities_config.yaml` | Utilities |
-| `core_config.yaml` | Shared core settings (`presence.activity_type` / `presence.status` / `presence.status_rotation`; placeholders `{guild_count}` `{version}` `{build_date}` `{status_version}`) |
+| `core_config.yaml` | Shared core settings (`presence.activity_type` / `presence.status` / `presence.status_rotation`; placeholders `{guild_count}` `{version}` `{build_date}` `{status_version}`). `memory_monitor` sets the periodic RSS log interval and optional tracemalloc |
 | `commands_i18n_config.default.yaml` | Slash command description i18n catalog (loaded directly; no runtime copy) |
 
 ### Runtime data (SQLite)
@@ -323,7 +323,7 @@ llm:
   max_images: 5
   max_images_per_request: 8
   # Max bytes per URL/attachment image (reject before/during download if exceeded)
-  max_image_bytes: 20971520  # 20 MiB
+  max_image_bytes: 8388608  # 8 MiB default; existing llm_config.yaml is left unchanged
   providers:
     google:
       api_key1: YOUR_KEY

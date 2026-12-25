@@ -126,6 +126,16 @@ def guild_lock(guild_id: int) -> asyncio.Lock:
     return lock
 
 
+def sweep_unlocked_guild_locks() -> None:
+    """未使用のギルド別ロックを捨てる。"""
+    # ロックされていないものだけ消す
+    for guild_id, lock in list(_guild_locks.items()):
+        # 使用中は残す
+        if not lock.locked():
+            # 次回必要なら作り直す
+            _guild_locks.pop(guild_id, None)
+
+
 def utc_now() -> str:
     """参加順の比較に使える UTC の文字列を返す。"""
     # ISO 形式で保存し、文字列比較できるようにする。

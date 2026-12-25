@@ -8,6 +8,8 @@ import logging
 import threading
 from typing import Optional
 
+from MOMOKA.utilities.memory_monitor import record_event
+
 from MOMOKA.notifications.earthquake_constants import (
     map_marker_color_and_size,
     scale_to_japanese,
@@ -25,6 +27,8 @@ plt = None
 ccrs = None
 cfeature = None
 _import_lock = threading.Lock()
+# 描画は同時に 1 件だけ（figure の同時生存を防ぐ）
+_DRAW_LOCK = threading.Lock()
 
 
 def _ensure_map_libraries() -> bool:
@@ -175,11 +179,31 @@ def generate_single_map_sync(quake: dict, info_type: str) -> io.BytesIO:
     # 依存ライブラリがない場合は明確に失敗させる
     if not _ensure_map_libraries():
         raise RuntimeError("地図機能は現在利用できません。")
+    # 描画を直列化する
+    with _DRAW_LOCK:
+        # ロック内で本体を描く
+        return _generate_single_map_sync_locked(quake, info_type)
+
+
+def _generate_single_map_sync_locked(quake: dict, info_type: str) -> io.BytesIO:
+    """ロック取得後の単一震源地図描画。"""
+    # イベントマーカー
+    record_event("earthquake_map_single")
     # 必須の震源情報を取り出す
     lat, lon = quake["lat"], quake["lon"]
     max_scale = quake["max_scale"]
     # 既存と同じ台風風デザインの描画面を作る
     fig = plt.figure(figsize=(16, 16), dpi=150, facecolor="#2c3e50")
+    # 例外時も figure を閉じる
+    try:
+        return _draw_single_map(fig, quake, info_type, lat, lon, max_scale)
+    finally:
+        # 成功・失敗どちらでも閉じる
+        plt.close(fig)
+
+
+def _draw_single_map(fig, quake: dict, info_type: str, lat, lon, max_scale) -> io.BytesIO:
+    """単一震源地図の本体描画。"""
     ax = fig.add_axes(
         [0, 0, 1, 1],
         projection=ccrs.PlateCarree(),
@@ -299,12 +323,11 @@ def generate_single_map_sync(quake: dict, info_type: str) -> io.BytesIO:
     )
     # PNG をメモリへ保存して呼び出し元へ返す
     buffer = io.BytesIO()
-    plt.savefig(
+    fig.savefig(
         buffer, format="png", dpi=150, bbox_inches="tight", pad_inches=0,
         facecolor="#2c3e50", edgecolor="none",
     )
     buffer.seek(0)
-    plt.close(fig)
     return buffer
 
 
@@ -317,8 +340,32 @@ def generate_map_sync(
     # 依存ライブラリがない場合は明確に失敗させる
     if not _ensure_map_libraries():
         raise RuntimeError("地図機能は現在利用できません。")
+    # 描画を直列化する
+    with _DRAW_LOCK:
+        # ロック内で本体を描く
+        return _generate_map_sync_locked(quakes, min_scale, hours)
+
+
+def _generate_map_sync_locked(
+    quakes: list,
+    min_scale: Optional[str],
+    hours: Optional[int],
+) -> io.BytesIO:
+    """ロック取得後の複数地震地図描画。"""
+    # イベントマーカー
+    record_event("earthquake_map_multi")
     # 既存と同じ台風風デザインの描画面を作る
     fig = plt.figure(figsize=(16, 16), dpi=150, facecolor="#2c3e50")
+    # 例外時も閉じる
+    try:
+        return _draw_multi_map(fig, quakes, min_scale, hours)
+    finally:
+        # 必ず閉じる
+        plt.close(fig)
+
+
+def _draw_multi_map(fig, quakes: list, min_scale: Optional[str], hours: Optional[int]) -> io.BytesIO:
+    """複数地震地図の本体描画。"""
     ax = fig.add_axes(
         [0, 0, 1, 1],
         projection=ccrs.PlateCarree(),
@@ -356,7 +403,7 @@ def generate_map_sync(
             transform=ccrs.Geodetic(),
         )
         if label not in legend_elements:
-            legend_elements[label] = plt.scatter(
+            legend_elements[label] = ax.scatter(
                 [], [], c=color, s=120, edgecolors="white",
                 linewidths=1.5, alpha=0.7,
             )
@@ -374,8 +421,9 @@ def generate_map_sync(
             shadow=True, framealpha=0.9, bbox_to_anchor=(0.98, 0.92),
             facecolor="black", edgecolor="white",
         )
-        plt.setp(legend.get_texts(), color="white")
-        plt.setp(legend.get_title(), color="white")
+        for text in legend.get_texts():
+            text.set_color("white")
+        legend.get_title().set_color("white")
     # 複数表示用の主要都市を描画する
     cities = {
         "札幌": (141.35, 43.06), "東京": (139.69, 35.69),
@@ -398,10 +446,9 @@ def generate_map_sync(
         )
     # PNG をメモリへ保存して呼び出し元へ返す
     buffer = io.BytesIO()
-    plt.savefig(
+    fig.savefig(
         buffer, format="png", dpi=150, bbox_inches="tight", pad_inches=0,
         facecolor="#2c3e50", edgecolor="none",
     )
     buffer.seek(0)
-    plt.close(fig)
     return buffer

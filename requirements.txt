@@ -30,6 +30,8 @@ japanize-matplotlib
 cartopy
 langdetect
 pillow>=10.0.0
+# メモリ計測の RSS / ハンドル / 子プロセス census
+psutil>=5.9.0
 
 # --- NumPy (1.x required by torch 2.1 / numba / pyopenjtalk) ---
 numpy>=1.24.0,<2.0.0

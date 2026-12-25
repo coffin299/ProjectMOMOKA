@@ -179,6 +179,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
         self.speech_dictionary: Dict[str, Dict[str, str]] = {}
         # 辞書ロード成否（失敗時の空保存を禁止）
         self._dictionary_loaded_ok = False
+        # ギルド別のコンパイル済み置換パターン
+        self._dictionary_patterns: Dict[str, Any] = {}
         self._load_dictionary()
 
         # Discord user ID -> Twitch login(s), persisted in SettingsDB.
@@ -238,6 +240,28 @@ class TTSCog(commands.Cog, name="tts_cog"):
         self._live_monitor_task = asyncio.create_task(
             self._twitch_live_loop(), name="twitch-tts-live-monitor"
         )
+        # 小さい辞書の定期掃除
+        self._dict_sweep_task = asyncio.create_task(
+            self._sweep_small_dicts_loop(), name="tts-dict-sweep"
+        )
+
+    async def _sweep_small_dicts_loop(self) -> None:
+        """期限切れ・空エントリを定期削除する。"""
+        while True:
+            try:
+                await asyncio.sleep(3600)
+                # 未ロックの TTS ロック
+                for guild_id, lock in list(self.tts_locks.items()):
+                    if not lock.locked():
+                        self.tts_locks.pop(guild_id, None)
+                # 空の auto_join_paused
+                for guild_id, paused in list(self._auto_join_paused.items()):
+                    if not paused:
+                        self._auto_join_paused.pop(guild_id, None)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
 
     def purge_user_runtime(self, user_id: int) -> int:
         """メモリ上の auto_join_users から指定ユーザーを除去する。"""
@@ -271,6 +295,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
         # 辞書も同様にガード付き保存
         self._save_dictionary()
 
+        sweep = getattr(self, "_dict_sweep_task", None)
+        if sweep is not None:
+            sweep.cancel()
         # Stop stream monitoring and IRC before closing the shared HTTP session.
         tasks = [task for task in (self._live_monitor_task, self._twitch_client_task) if task]
         for task in tasks:
@@ -407,20 +434,36 @@ class TTSCog(commands.Cog, name="tts_cog"):
     def _get_guild_speech_settings(self, guild_id: int) -> Dict[str, Any]:
         guild_id_str = str(guild_id)
         if guild_id_str not in self.speech_settings:
-            self.speech_settings[guild_id_str] = {
+            # 参照時は作らず既定を返す。変更時だけ保存経路で作る
+            return {
                 "speech_channel_id": None,
                 "auto_join_users": [],
                 "enable_notifications": True,
-                "volume": self.default_volume
+                "volume": self.default_volume,
             }
         self.speech_settings[guild_id_str].setdefault("enable_notifications", True)
         self.speech_settings[guild_id_str].setdefault("volume", self.default_volume)
         return self.speech_settings[guild_id_str]
 
+    def _ensure_guild_speech_settings(self, guild_id: int) -> Dict[str, Any]:
+        """設定変更時にだけギルドエントリを作る。"""
+        # キー
+        guild_id_str = str(guild_id)
+        # 無ければ既定で作る
+        if guild_id_str not in self.speech_settings:
+            self.speech_settings[guild_id_str] = {
+                "speech_channel_id": None,
+                "auto_join_users": [],
+                "enable_notifications": True,
+                "volume": self.default_volume,
+            }
+        # 既存を返す
+        return self._get_guild_speech_settings(guild_id)
+
     def _disable_speech_readout(self, guild_id: int) -> None:
         """チャンネル読み上げを規定の無効に戻す。"""
         # ギルド設定を取る
-        settings = self._get_guild_speech_settings(guild_id)
+        settings = self._ensure_guild_speech_settings(guild_id)
         # すでに無効なら保存しない
         if settings.get("speech_channel_id") is None:
             # 変更なし
@@ -717,7 +760,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
         guild = member.guild
         if before.channel != after.channel and member.id in self.twitch_user_channels:
             self._auto_join_wakeup.set()
-        guild_settings = self._get_guild_speech_settings(guild.id)
+        guild_settings = self._ensure_guild_speech_settings(guild.id)
         voice_client = guild.voice_client
 
         # 自動参加: 登録ユーザーがVCに入室したらBotも自動接続
@@ -781,7 +824,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
     @tts_group.command(name="volume", description="Set TTS volume (0-200%).")
     @app_commands.describe(volume="Volume (integer from 0 to 200).")
     async def tts_volume(self, interaction: discord.Interaction, volume: app_commands.Range[int, 0, 200]):
-        guild_settings = self._get_guild_speech_settings(interaction.guild.id)
+        guild_settings = self._ensure_guild_speech_settings(interaction.guild.id)
         float_volume = volume / 100.0
         guild_settings['volume'] = float_volume
         # 当該ギルドの音量だけを保存する
@@ -824,7 +867,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
             # 接続しない
             return await interaction.followup.send(error, ephemeral=True)
         # 規定は無効。参加中だけこのチャンネルの読み上げを上書きで有効にする
-        guild_settings = self._get_guild_speech_settings(interaction.guild.id)
+        guild_settings = self._ensure_guild_speech_settings(interaction.guild.id)
         # コマンドを打ったチャンネルを読み上げ対象にする
         guild_settings["speech_channel_id"] = interaction.channel.id
         # 退出時に消すため、今の有効化も保存する
@@ -1012,7 +1055,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
             # 読み上げ対象は変えない
             return await interaction.followup.send(error, ephemeral=True)
 
-        guild_settings = self._get_guild_speech_settings(interaction.guild.id)
+        guild_settings = self._ensure_guild_speech_settings(interaction.guild.id)
         guild_settings["speech_channel_id"] = interaction.channel.id
         # 当該ギルドの読み上げチャンネルだけを保存する
         self._save_speech_settings(interaction.guild.id)
@@ -1022,7 +1065,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     @speech_group.command(name="disable", description="Disable message read-aloud.")
     async def disable_speech(self, interaction: discord.Interaction):
-        guild_settings = self._get_guild_speech_settings(interaction.guild.id)
+        guild_settings = self._ensure_guild_speech_settings(interaction.guild.id)
         if guild_settings.get("speech_channel_id") is None:
             return await interaction.response.send_message("ℹ️ 読み上げは無効です。", ephemeral=True)
         
@@ -1067,7 +1110,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     @autojoin_group.command(name="enable", description="Auto-join VC when you join.")
     async def enable_auto_join(self, interaction: discord.Interaction):
-        guild_settings = self._get_guild_speech_settings(interaction.guild.id)
+        guild_settings = self._ensure_guild_speech_settings(interaction.guild.id)
         auto_join_users = guild_settings.setdefault("auto_join_users", [])
         if interaction.user.id in auto_join_users:
             return await interaction.response.send_message("ℹ️ 自動参加は既に有効です。", ephemeral=True)
@@ -1078,7 +1121,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     @autojoin_group.command(name="disable", description="Disable bot auto-join.")
     async def disable_auto_join(self, interaction: discord.Interaction):
-        guild_settings = self._get_guild_speech_settings(interaction.guild.id)
+        guild_settings = self._ensure_guild_speech_settings(interaction.guild.id)
         auto_join_users = guild_settings.get("auto_join_users", [])
         if interaction.user.id not in auto_join_users:
             return await interaction.response.send_message("ℹ️ 自動参加は設定されていません。", ephemeral=True)
@@ -1463,16 +1506,28 @@ class TTSCog(commands.Cog, name="tts_cog"):
             for guild_id, entries in dictionary_data.items()
         )
 
-    def _get_guild_dictionary(self, guild_id: int) -> Dict[str, str]:
+    def _get_guild_dictionary(self, guild_id: int, *, create: bool = False) -> Dict[str, str]:
         """指定ギルド専用の読み上げ辞書を返す。"""
         # JSON のキー形式に合わせてギルド ID を文字列化する
         guild_id_key = str(guild_id)
-        # 未登録ギルドには空の辞書を作成して返す
-        return self.speech_dictionary.setdefault(guild_id_key, {})
+        # 変更時だけ空エントリを作る
+        if create:
+            # 未登録なら空辞書を載せる
+            return self.speech_dictionary.setdefault(guild_id_key, {})
+        # 参照時は作らず、無ければ空を返す
+        existing = self.speech_dictionary.get(guild_id_key)
+        # 既存があればそれを返す
+        if isinstance(existing, dict):
+            # 読み取り用
+            return existing
+        # 未登録ギルド
+        return {}
 
     async def _get_interaction_dictionary(
         self,
         interaction: discord.Interaction,
+        *,
+        create: bool = False,
     ) -> Optional[Dict[str, str]]:
         """辞書コマンドの実行ギルドを検証して辞書を返す。"""
         # DM にはギルド固有の辞書がないため実行を拒否する
@@ -1483,7 +1538,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
             )
             return None
         # 実行元ギルドだけの辞書を返して他ギルドの辞書を分離する
-        return self._get_guild_dictionary(interaction.guild.id)
+        return self._get_guild_dictionary(interaction.guild.id, create=create)
 
     def _apply_dictionary(self, guild_id: int, text: str) -> str:
         """指定ギルドの辞書を読み上げテキストへ適用する。"""
@@ -1491,26 +1546,33 @@ class TTSCog(commands.Cog, name="tts_cog"):
         guild_dictionary = self._get_guild_dictionary(guild_id)
         if not guild_dictionary:
             return text
-        # 空文字キーは全文字間へ挿入されてしまうため除外し、長い単語優先で並べる
-        sorted_words = sorted(
-            (word for word in guild_dictionary.keys() if word),
-            key=len,
-            reverse=True,
-        )
-        # 有効な単語が無ければそのまま返す
-        if not sorted_words:
-            return text
-        # 単一パスの正規表現で置換し、置換後テキストが別エントリで再置換される連鎖を防ぐ
-        pattern = re.compile("|".join(re.escape(word) for word in sorted_words))
+        # キャッシュキー
+        cache_key = str(guild_id)
+        # コンパイル済みがあれば再利用
+        cached = self._dictionary_patterns.get(cache_key)
+        if cached is None:
+            # 空文字キーは全文字間へ挿入されてしまうため除外し、長い単語優先で並べる
+            sorted_words = sorted(
+                (word for word in guild_dictionary.keys() if word),
+                key=len,
+                reverse=True,
+            )
+            # 有効な単語が無ければそのまま返す
+            if not sorted_words:
+                return text
+            # 単一パスの正規表現で置換し、置換後テキストが別エントリで再置換される連鎖を防ぐ
+            cached = re.compile("|".join(re.escape(word) for word in sorted_words))
+            # 辞書変更まで保持
+            self._dictionary_patterns[cache_key] = cached
         # 一致した単語を対応する読み方へ置換する
-        return pattern.sub(lambda match: guild_dictionary[match.group(0)], text)
+        return cached.sub(lambda match: guild_dictionary[match.group(0)], text)
 
     dictionary_group = app_commands.Group(name="dictionary", description="Manage the read-aloud dictionary.")
 
     @dictionary_group.command(name="add", description="Add a word to the read-aloud dictionary.")
     @app_commands.describe(word="Word to register.", reading="How to read it.")
     async def add_dictionary(self, interaction: discord.Interaction, word: str, reading: str):
-        dictionary = await self._get_interaction_dictionary(interaction)
+        dictionary = await self._get_interaction_dictionary(interaction, create=True)
         if dictionary is None:
             return
         # 空文字・空白のみの単語登録は置換暴走の原因になるため拒否する
@@ -1520,8 +1582,21 @@ class TTSCog(commands.Cog, name="tts_cog"):
                 ephemeral=True,
             )
         is_update = word in dictionary
+        # 件数・長さ上限
+        if (not is_update) and len(dictionary) >= 1000:
+            return await interaction.response.send_message(
+                "❌ 辞書は 1000 件までです。",
+                ephemeral=True,
+            )
+        if len(word) > 64 or len(reading) > 64:
+            return await interaction.response.send_message(
+                "❌ 単語と読みは 64 文字までです。",
+                ephemeral=True,
+            )
         old_reading = dictionary.get(word)
         dictionary[word] = reading
+        # コンパイル済みパターンを捨てる
+        self._dictionary_patterns.pop(str(interaction.guild.id), None)
         # 当該ギルドの辞書だけを保存する
         self._save_dictionary(interaction.guild.id)
         
@@ -1534,13 +1609,15 @@ class TTSCog(commands.Cog, name="tts_cog"):
     @dictionary_group.command(name="remove", description="Remove a word from the read-aloud dictionary.")
     @app_commands.describe(word="Word to remove.")
     async def remove_dictionary(self, interaction: discord.Interaction, word: str):
-        dictionary = await self._get_interaction_dictionary(interaction)
+        dictionary = await self._get_interaction_dictionary(interaction, create=True)
         if dictionary is None:
             return
         if word not in dictionary:
             return await interaction.response.send_message(f"❌ `{word}` は辞書にありません。", ephemeral=True)
         
         reading = dictionary.pop(word)
+        # コンパイル済みパターンを捨てる
+        self._dictionary_patterns.pop(str(interaction.guild.id), None)
         # 当該ギルドの辞書削除だけを保存する
         self._save_dictionary(interaction.guild.id)
         embed = discord.Embed(title="📖 辞書から削除しました", color=discord.Color.orange())
@@ -1634,6 +1711,17 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
         # 音楽状態が再生中ならMixerの実稼働状態をMusicCog側で検証・復旧してから重ねる。
         # is_playing だけ見て停止済みMixerへ追加するとTTSが読まれず、曲状態も残ってしまう。
+        # 一時停止中はオーバーレイせず、積み上げを防ぐ
+        if music_state and music_state.voice_client and music_state.voice_client.is_paused():
+            # ユーザー操作なら理由を返す
+            if interaction:
+                await interaction.followup.send(
+                    "⏸️ 音楽が一時停止中のため読み上げをスキップしました。再開後にもう一度お試しください。",
+                    ephemeral=True,
+                )
+            # 自動読み上げもスキップ
+            return False
+
         if music_state and (
             music_state.is_playing
             or (music_state.mixer and self._music_mixer_is_live(music_cog, music_state))

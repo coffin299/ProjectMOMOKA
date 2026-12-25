@@ -35,6 +35,7 @@ try:
         reload_youtube_cookies,
         ensure_youtube_cookies_loaded,
         clear_ytdlp_cache,
+        janitor_nico_cache,
         UnsupportedMediaError,
         COMMON_YTDL_OPTS,
         YOUTUBE_PLAYER_CLIENT_FALLBACK,
@@ -68,6 +69,7 @@ except ImportError as e:
     reload_youtube_cookies = None
     ensure_youtube_cookies_loaded = None
     clear_ytdlp_cache = None
+    janitor_nico_cache = None
     UnsupportedMediaError = None
     COMMON_YTDL_OPTS = None
     YOUTUBE_PLAYER_CLIENT_FALLBACK = None
@@ -929,6 +931,24 @@ class MusicCog(commands.Cog, name="music_cog"):
                 await self._cleanup_guild_state(guild_id)
             if guilds_to_cleanup:
                 gc.collect()
+            # 未参照のニコニコキャッシュを容量上限まで掃除
+            if janitor_nico_cache is not None:
+                try:
+                    keep_paths = set()
+                    for state in self.guild_states.values():
+                        track = getattr(state, "current_track", None)
+                        stream_url = getattr(track, "stream_url", None) if track else None
+                        if stream_url:
+                            keep_paths.add(str(stream_url))
+                        queue_obj = getattr(state, "queue", None)
+                        if queue_obj is not None:
+                            for queued in list(getattr(queue_obj, "_queue", []) or []):
+                                queued_url = getattr(queued, "stream_url", None)
+                                if queued_url:
+                                    keep_paths.add(str(queued_url))
+                    janitor_nico_cache(keep_paths)
+                except Exception as janitor_error:
+                    logger.debug("nico cache janitor failed: %s", janitor_error)
         except Exception as e:
             logger.error(f"Cleanup task error: {e}", exc_info=True)
 
@@ -1775,6 +1795,39 @@ class MusicCog(commands.Cog, name="music_cog"):
                 except Exception:
                     pass
                 return False
+            # 一時停止中は read() が呼ばれずソースが積み上がるので重ねない
+            if state.voice_client.is_paused():
+                # 呼び出し側が cleanup できるよう失敗を返す
+                logger.info(
+                    "Guild %s: skip TTS overlay while playback is paused",
+                    guild_id,
+                )
+                try:
+                    # 未再生ソースを閉じる
+                    source.cleanup()
+                except Exception:
+                    pass
+                return False
+            # tts_ ソースが上限なら最古を外してから追加する
+            if str(name).startswith("tts_") and state.mixer is not None:
+                # 既存 TTS 名
+                tts_names = [
+                    source_name
+                    for source_name in list(state.mixer.sources.keys())
+                    if str(source_name).startswith("tts_")
+                ]
+                # 上限 3
+                while len(tts_names) >= 3:
+                    # 挿入順の最古
+                    oldest = tts_names.pop(0)
+                    # 除去と cleanup
+                    await state.mixer.remove_source(oldest)
+                    # ログ
+                    logger.info(
+                        "Guild %s: dropped oldest TTS overlay '%s' (limit=3)",
+                        guild_id,
+                        oldest,
+                    )
             was_music_active = bool(state.is_playing and state.current_track)
             restart_music_at = state.get_current_position() if was_music_active else None
             mixer = state.mixer
@@ -2084,6 +2137,10 @@ class MusicCog(commands.Cog, name="music_cog"):
                 failed_clients,
             )
 
+        # ミキサーへ渡す前のソース所有権
+        source = None
+        # 引き渡し完了フラグ
+        source_handed_off = False
         try:
             is_local_file = False
             if track_to_play.stream_url:
@@ -2169,23 +2226,51 @@ class MusicCog(commands.Cog, name="music_cog"):
                 getattr(track_to_play, "url", "") or ""
             ):
                 prime_timeout = 90.0
-            primed_ok = await asyncio.to_thread(source.prime_until_audio, prime_timeout)
+            # プライム本体（キャンセルでもスレッド完了まで待つ）
+            prime_future = asyncio.ensure_future(
+                asyncio.to_thread(source.prime_until_audio, prime_timeout)
+            )
+            try:
+                # Discord play 前に実 PCM 先頭を待つ
+                primed_ok = await asyncio.shield(prime_future)
+            except asyncio.CancelledError:
+                # キャンセル時もプライムスレッド完了後にソースを捨てる
+                try:
+                    # スレッドが終わるまで待つ
+                    await prime_future
+                except Exception:
+                    # プライム失敗は無視
+                    pass
+                try:
+                    # FFmpeg 等を回収する
+                    source.cleanup()
+                except Exception:
+                    # cleanup 失敗でもキャンセルは伝える
+                    pass
+                # finally での二重 cleanup を防ぐ
+                source = None
+                # キャンセルを伝播する
+                raise
             # プライム失敗は NO-audio と同じ扱いでソースを捨てる
             if not primed_ok:
                 # 外側の play_next 早期 return ガードを外す
                 state.is_playing = False
+                # 失敗フラグを残したまま後段へ渡す
+                failed_source = source
                 # 子プロセス等を解放する
                 try:
                     source.cleanup()
                 except Exception:
                     pass
+                # finally での二重 cleanup を防ぐ
+                source = None
                 # 同一曲リトライ中のみ再入禁止（呼び出し元がフォールスルーで処理する）
                 # ※ 次曲再生中の失敗は通常どおり _on_music_source_removed へ渡す
                 if retry_track is not None:
                     # 再入すると失敗 UI / current_track クリアが握りつぶされ play 不能になる
                     return
                 # 失敗フラグ付きソースとして次曲／リトライ経路へ渡す
-                await self._on_music_source_removed(guild_id, source)
+                await self._on_music_source_removed(guild_id, failed_source)
                 return
 
             async with state.audio_lock:
@@ -2200,6 +2285,8 @@ class MusicCog(commands.Cog, name="music_cog"):
                 # mixer の選択・source 登録・AudioPlayer 起動をTTS追加と直列化する。
                 current_mixer = state.mixer
                 await current_mixer.add_source('music', source, volume=state.volume)
+                # ミキサーが所有するので以後の例外では cleanup しない
+                source_handed_off = True
                 state.seek_position = seek_seconds
                 state.playback_start_time = time.time()
                 state.paused_at = None
@@ -2495,7 +2582,18 @@ class MusicCog(commands.Cog, name="music_cog"):
             state.reset_playback_tracking()
             # 再生エラー時はプログレスバー更新を停止する
             state.stop_progress_updater()
+            # 復元 pause の失敗分を残さない
+            self._pending_restore_pause.pop(guild_id, None)
             asyncio.create_task(self._play_next_song(guild_id))
+        finally:
+            # ミキサー未引き渡しならソースと子プロセスを捨てる
+            if source is not None and not source_handed_off:
+                try:
+                    # FFmpeg / yt-dlp を回収する
+                    source.cleanup()
+                except Exception:
+                    # cleanup 失敗は再生エラー処理を妨げない
+                    pass
 
     @staticmethod
     def _vc_has_humans(channel: Optional[discord.abc.Connectable]) -> bool:

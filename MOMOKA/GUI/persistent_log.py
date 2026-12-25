@@ -5,6 +5,9 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
+from collections import deque
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -21,6 +24,19 @@ _FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 DEFAULT_HISTORY_LINES = 10000
 # 末尾読込のチャンクサイズ
 _TAIL_CHUNK = 64 * 1024
+# 末尾読込の最大バイト（蓄積総量に比例させない）
+DEFAULT_TAIL_MAX_BYTES = 2 * 1024 * 1024
+# 1 行の最大文字数
+MAX_LOG_LINE_CHARS = 4000
+# ローテーション: 10MB × 5
+_ROTATE_MAX_BYTES = 10 * 1024 * 1024
+_ROTATE_BACKUP_COUNT = 5
+# 履歴キャッシュ TTL 秒
+_HISTORY_CACHE_TTL_SEC = 60.0
+# 履歴キャッシュの最大件数
+_HISTORY_CACHE_MAX_ITEMS = 2000
+# 履歴キャッシュの最大バイト概算
+_HISTORY_CACHE_MAX_BYTES = 2 * 1024 * 1024
 # asctime - name - LEVEL - message
 _LINE_RE = re.compile(
     r"^(?P<asctime>.+?) - (?P<name>.+?) - (?P<level>[A-Z]+) - (?P<message>.*)$"
@@ -31,6 +47,8 @@ LOG_FILE_LOCK = threading.RLock()
 _HISTORY_CACHE_LOCK = threading.Lock()
 # (path, size, mtime_ns, max_lines) → items の 1 件のみ保持
 _history_cache: Tuple[Tuple[str, int, int, int], List[Dict[str, Any]]] | None = None
+# キャッシュ格納時刻
+_history_cache_at = 0.0
 
 
 class SanitizingFormatter(logging.Formatter):
@@ -40,16 +58,22 @@ class SanitizingFormatter(logging.Formatter):
         # 通常フォーマットする
         text = super().format(record)
         # トークン等を伏せて返す
-        return sanitize_log_message(text, max_length=100_000)
+        safe = sanitize_log_message(text, max_length=MAX_LOG_LINE_CHARS)
+        # 行長上限
+        if len(safe) > MAX_LOG_LINE_CHARS:
+            # 末尾を切る
+            safe = safe[:MAX_LOG_LINE_CHARS] + "…"
+        # 返す
+        return safe
 
 
-class LockedFileHandler(logging.FileHandler):
-    """マスク書換えと競合しないよう共通ロックで追記する FileHandler。"""
+class LockedRotatingFileHandler(RotatingFileHandler):
+    """マスク書換えと競合しないよう共通ロックで追記する RotatingFileHandler。"""
 
     def emit(self, record: logging.LogRecord) -> None:
         # マスク処理と排他する
         with LOG_FILE_LOCK:
-            # 通常の FileHandler 追記を行う
+            # 通常の RotatingFileHandler 追記を行う
             super().emit(record)
 
 
@@ -62,7 +86,11 @@ def get_log_file_path() -> Path:
 def attach_persistent_file_handlers(
     root_logger: logging.Logger | None = None,
 ) -> list[logging.Handler]:
-    """momoka_gui.txt / .log へ同一内容を追記する Handler をルートへ追加する。"""
+    """momoka_gui.txt / .log へ同一内容を追記する Handler をルートへ追加する。
+
+    .txt は既存の運用・マスク API・ドキュメントが両方を前提にしているため残す。
+    正本の復元は .log のまま。
+    """
     # 未指定ならルートロガー
     if root_logger is None:
         root_logger = logging.getLogger()
@@ -72,10 +100,15 @@ def attach_persistent_file_handlers(
     handlers: list[logging.Handler] = []
     # 同一フォーマッタを共有する
     formatter = SanitizingFormatter(_FORMAT)
-    # txt / log の両方へ append
+    # txt / log の両方へローテーション付きで追記する
     for path in (_LOG_TXT, _LOG_LOG):
-        # 追記モード・UTF-8・共通ロック付き
-        handler = LockedFileHandler(path, mode="a", encoding="utf-8")
+        # 上限付きローテーション・UTF-8・共通ロック付き
+        handler = LockedRotatingFileHandler(
+            path,
+            maxBytes=_ROTATE_MAX_BYTES,
+            backupCount=_ROTATE_BACKUP_COUNT,
+            encoding="utf-8",
+        )
         # 伏せ字付きフォーマット
         handler.setFormatter(formatter)
         # ルートへ接続する
@@ -118,7 +151,7 @@ def parse_log_line(line: str) -> Dict[str, Any] | None:
         level = match.group("level")
         message = text
         # 伏せ字
-        safe = sanitize_log_message(message, max_length=100_000)
+        safe = sanitize_log_message(message, max_length=MAX_LOG_LINE_CHARS)
         # 返す
         return {
             "name": name,
@@ -127,7 +160,7 @@ def parse_log_line(line: str) -> Dict[str, Any] | None:
             "category": categorize_logger_name(name, level),
         }
     # パース不能でも一般 INFO として残す（復元優先）
-    safe = sanitize_log_message(text, max_length=100_000)
+    safe = sanitize_log_message(text, max_length=MAX_LOG_LINE_CHARS)
     return {
         "name": "restored",
         "level": "INFO",
@@ -139,6 +172,7 @@ def parse_log_line(line: str) -> Dict[str, Any] | None:
 def read_log_tail_lines(
     max_lines: int = DEFAULT_HISTORY_LINES,
     path: Path | None = None,
+    max_bytes: int = DEFAULT_TAIL_MAX_BYTES,
 ) -> List[str]:
     """ファイル末尾から最大 max_lines 行を返す（古い→新しい順）。"""
     # 正本は .log
@@ -148,6 +182,8 @@ def read_log_tail_lines(
         return []
     # 行数上限
     limit = max(1, int(max_lines))
+    # バイト上限
+    byte_limit = max(1024, int(max_bytes))
     try:
         # バイナリで末尾から読む
         with target.open("rb") as fh:
@@ -157,30 +193,29 @@ def read_log_tail_lines(
             # 空
             if size <= 0:
                 return []
-            # 読込バッファ
-            data = b""
-            # 位置
-            pos = size
-            # 十分な改行が集まるまで戻る
-            while pos > 0 and data.count(b"\n") <= limit:
-                # チャンク幅
-                read_size = min(_TAIL_CHUNK, pos)
-                # 位置を戻す
-                pos -= read_size
-                fh.seek(pos)
-                # 先頭に連結
-                data = fh.read(read_size) + data
+            # 読む開始位置（バイト上限）
+            start = max(0, size - byte_limit)
+            # 開始位置へ
+            fh.seek(start)
+            # 上限内だけ読む
+            data = fh.read(byte_limit)
             # 途中行を捨てる（ファイル先頭以外）
-            if pos > 0:
+            if start > 0:
                 nl = data.find(b"\n")
                 if nl >= 0:
                     data = data[nl + 1 :]
         # デコード（壊れた文字は置換）
         text = data.decode("utf-8", errors="replace")
-        # 行分割
-        lines = [ln for ln in text.splitlines() if ln.strip()]
-        # 末尾 limit 行
-        return lines[-limit:]
+        # 二次コピーを避けるため deque で末尾だけ残す
+        lines: deque[str] = deque(maxlen=limit)
+        # 1 行ずつ
+        for ln in text.splitlines():
+            # 空行は捨てる
+            if ln.strip():
+                # 上限付きで積む
+                lines.append(ln)
+        # 古い→新しい
+        return list(lines)
     except Exception:
         # 読込失敗は空
         return []
@@ -195,7 +230,7 @@ def load_log_history(
     戻り値は共有されるため呼び出し側で変更しないこと。
     """
     # キャッシュに使うファイルの状態キー
-    global _history_cache
+    global _history_cache, _history_cache_at
     try:
         # サイズと更新時刻で変化を検出する（マスク書換えも検出される）
         stat = _LOG_LOG.stat()
@@ -212,12 +247,20 @@ def load_log_history(
     if key is not None:
         with _HISTORY_CACHE_LOCK:
             cached = _history_cache
-        if cached is not None and cached[0] == key:
+            cached_at = _history_cache_at
+        # TTL 内かつキー一致
+        if (
+            cached is not None
+            and cached[0] == key
+            and (time.monotonic() - cached_at) <= _HISTORY_CACHE_TTL_SEC
+        ):
             return cached[1]
     # 末尾行
     lines = read_log_tail_lines(max_lines=max_lines)
     # 結果
     items: List[Dict[str, Any]] = []
+    # 概算バイト
+    approx_bytes = 0
     # 1行ずつ
     for line in lines:
         # パース
@@ -225,9 +268,23 @@ def load_log_history(
         # 成功分だけ
         if parsed is not None:
             items.append(parsed)
+            # メッセージ長を加算
+            approx_bytes += len(str(parsed.get("message") or ""))
+    # 上限超過ならキャッシュしない
+    can_cache = (
+        key is not None
+        and len(items) <= _HISTORY_CACHE_MAX_ITEMS
+        and approx_bytes <= _HISTORY_CACHE_MAX_BYTES
+    )
     # 最新結果だけを保持する（上限 1 件なので増え続けない）
-    if key is not None:
+    if can_cache:
         with _HISTORY_CACHE_LOCK:
             _history_cache = (key, items)
+            _history_cache_at = time.monotonic()
+    elif key is not None:
+        # 大きすぎる結果はキャッシュを捨てる
+        with _HISTORY_CACHE_LOCK:
+            _history_cache = None
+            _history_cache_at = 0.0
     # 返す
     return items

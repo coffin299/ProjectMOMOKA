@@ -96,7 +96,16 @@ def _mask_line_text(line: str) -> str:
     return f"{_REDACTED_BODY}{ending}"
 
 
-def search_logs_for_user(user_id: int) -> List[Dict[str, Any]]:
+# 検索ヒット上限
+_SEARCH_HIT_LIMIT = 200
+
+
+def search_logs_for_user(
+    user_id: int,
+    *,
+    limit: int = _SEARCH_HIT_LIMIT,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """momoka_gui.log からユーザー ID 一致行を返す。"""
     # 正本パス
     path = get_log_file_path()
@@ -107,7 +116,13 @@ def search_logs_for_user(user_id: int) -> List[Dict[str, Any]]:
     hits: List[Dict[str, Any]] = []
     # 行番号は 1 始まり
     line_no = 0
-    # 全文走査
+    # スキップ件数
+    skip = max(0, int(offset))
+    # 返す上限
+    cap = max(1, int(limit))
+    # 一致件数（offset 用）
+    matched = 0
+    # 全文走査（ヒットは上限まで）
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for raw in fh:
             # 行番号を進める
@@ -119,6 +134,11 @@ def search_logs_for_user(user_id: int) -> List[Dict[str, Any]]:
                 continue
             # ID 不一致はスキップ
             if not line_matches_user_id(text, user_id):
+                continue
+            # 一致カウント
+            matched += 1
+            # offset 前は捨てる
+            if matched <= skip:
                 continue
             # GUI 用にパース
             parsed = parse_log_line(text) or {
@@ -142,6 +162,9 @@ def search_logs_for_user(user_id: int) -> List[Dict[str, Any]]:
                     ),
                 }
             )
+            # 上限到達
+            if len(hits) >= cap:
+                break
     # ヒット一覧
     return hits
 
@@ -156,49 +179,12 @@ def _rewrite_file_masking(
     # 無ければ 0
     if not path.is_file():
         return 0
-    # 読込
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        # 全行保持（改行付き）
-        lines = fh.readlines()
     # 変更フラグ
     changed = False
     # マスク件数
     masked = 0
     # ハッシュ集合（.txt 用）
     wanted_hashes: Set[str] = set(targets.values())
-    # 行ごとに処理
-    for idx, raw in enumerate(lines):
-        # 1 始まり行番号
-        line_no = idx + 1
-        # 本文ハッシュ
-        digest = _content_hash(raw)
-        # .log: 行番号とハッシュの両方一致
-        if not by_hash_only:
-            # 対象外
-            if line_no not in targets:
-                continue
-            # ハッシュ不一致（書き換え済み等）
-            if targets[line_no] != digest:
-                continue
-        # .txt: ハッシュ一致のみ
-        else:
-            # 対象ハッシュでなければスキップ
-            if digest not in wanted_hashes:
-                continue
-        # 既にマスク済みならスキップ
-        if _REDACTED_BODY in raw and " - " in raw:
-            # 本文がマスクだけなら再マスク不要
-            if raw.rstrip("\r\n").endswith(_REDACTED_BODY):
-                continue
-        # マスク行へ置換
-        lines[idx] = _mask_line_text(raw)
-        # 変更あり
-        changed = True
-        # 件数
-        masked += 1
-    # 変更無ければ終了
-    if not changed:
-        return 0
     # 一時ファイルへ書いてから原子置換する（追記中の消失を防ぐ）
     parent = path.parent
     # 同一ディレクトリに一時ファイルを作る
@@ -210,14 +196,54 @@ def _rewrite_file_masking(
     # パス化
     tmp_path = Path(tmp_name)
     try:
-        # 一時ファイルへ全行を書く
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-            # 書込
-            fh.writelines(lines)
-            # 確実にディスクへ
-            fh.flush()
-            # fsync
-            os.fsync(fh.fileno())
+        # 1 行ずつ読み、一時ファイルへ書く（全文をメモリへ載せない）
+        with path.open("r", encoding="utf-8", errors="replace") as src:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as dst:
+                # 行番号
+                line_no = 0
+                # ストリーム処理
+                for raw in src:
+                    # 1 始まり
+                    line_no += 1
+                    # 本文ハッシュ
+                    digest = _content_hash(raw)
+                    # この行をマスクするか
+                    should_mask = False
+                    # .log: 行番号とハッシュの両方一致
+                    if not by_hash_only:
+                        # 対象かつハッシュ一致
+                        should_mask = (
+                            line_no in targets and targets[line_no] == digest
+                        )
+                    else:
+                        # .txt: ハッシュ一致のみ
+                        should_mask = digest in wanted_hashes
+                    # 既にマスク済みならスキップ
+                    if should_mask and _REDACTED_BODY in raw and " - " in raw:
+                        # 本文がマスクだけなら再マスク不要
+                        if raw.rstrip("\r\n").endswith(_REDACTED_BODY):
+                            should_mask = False
+                    # マスクする
+                    if should_mask:
+                        # 置換行
+                        dst.write(_mask_line_text(raw))
+                        # 変更あり
+                        changed = True
+                        # 件数
+                        masked += 1
+                    else:
+                        # 原文のまま
+                        dst.write(raw)
+                # 確実にディスクへ
+                dst.flush()
+                # fsync
+                os.fsync(dst.fileno())
+        # 変更無ければ一時ファイルを捨てる
+        if not changed:
+            # 一時ファイル削除
+            tmp_path.unlink(missing_ok=True)
+            # 0 件
+            return 0
         # 原子的に置換する
         os.replace(tmp_path, path)
     except Exception:

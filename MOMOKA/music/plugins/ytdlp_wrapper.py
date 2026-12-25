@@ -17,6 +17,7 @@ logger = logging.getLogger("MOMOKA.music.plugins.ytdlp")
 from yt_dlp.utils import DownloadError, ExtractorError  # 抽出・ダウンロード失敗を個別に捕捉する
 
 from MOMOKA.music.plugins.process_tree import install_ytdlp_popen_guard
+from MOMOKA.utilities.ytdlp_job import YtdlpAbortFlag, attach_abort_hook, run_ytdlp_job
 from MOMOKA.utilities.url_safety import (
     UnsafeURLError,
     assert_info_urls_safe,
@@ -27,6 +28,26 @@ from MOMOKA.utilities.url_safety import (
 
 # 抽出プロセスが起動する JS ランタイムもジョブで回収する
 install_ytdlp_popen_guard()
+# 音楽抽出の同時実行上限
+_EXTRACT_CONCURRENCY = 3
+# 抽出セマフォ（ループごとに遅延生成）
+_extract_semaphore: Optional[asyncio.Semaphore] = None
+# 抽出全体デッドライン秒
+_EXTRACT_DEADLINE_SEC = 90.0
+# ストリーム再解決デッドライン秒
+_ENSURE_STREAM_DEADLINE_SEC = 45.0
+
+
+def _get_extract_semaphore() -> asyncio.Semaphore:
+    """抽出用グローバルセマフォを返す。"""
+    # 遅延生成
+    global _extract_semaphore
+    # 未作成なら作る
+    if _extract_semaphore is None:
+        # 2〜3 件の上限
+        _extract_semaphore = asyncio.Semaphore(_EXTRACT_CONCURRENCY)
+    # 返す
+    return _extract_semaphore
 
 
 class UnsupportedMediaError(RuntimeError):
@@ -71,6 +92,10 @@ class Track:
 # --- yt-dlp 設定 ---
 CACHE_DIR = Path("./cache")
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+# ニコニコキャッシュの参照カウント（再生中・キュー残を消さない）
+_NICO_CACHE_REFS: dict[str, int] = {}
+# キャッシュ総容量の上限（バイト）
+_NICO_CACHE_MAX_BYTES = 512 * 1024 * 1024
 
 # yt-dlp 本体が使う既定キャッシュ候補（OS 差を吸収）
 _YTDLP_DEFAULT_CACHE_CANDIDATES = (
@@ -1254,6 +1279,8 @@ COMMON_YTDL_OPTS: dict = {
     "ignoreerrors": True,
     # 音声ファイル全体のダウンロードはスキップし、ストリームURLのみを取得する
     "skip_download": True,
+    # 検索経路と同じソケットタイムアウト
+    "socket_timeout": 20,
     # プレイリスト展開を必要時にオンデマンドで読み込む設定
     "lazy_playlist": True,
     # YouTube: 音声 https が取れる web_embedded を単独指定する。
@@ -1270,6 +1297,134 @@ COMMON_YTDL_OPTS: dict = {
 }
 
 # --- ヘルパー関数 ---
+def retain_nico_cache_file(path: Optional[str]) -> None:
+    """再生・キュー投入時にニコニコキャッシュの参照を増やす。"""
+    # 空は無視
+    if not path:
+        # 何もしない
+        return
+    try:
+        # 正規化
+        key = str(Path(path).resolve())
+    except OSError:
+        # 解決できないパス
+        key = str(path)
+    # cache 配下だけ数える
+    try:
+        # CACHE_DIR 配下か
+        Path(key).resolve().relative_to(CACHE_DIR.resolve())
+    except Exception:
+        # 対象外
+        return
+    # 参照加算
+    _NICO_CACHE_REFS[key] = int(_NICO_CACHE_REFS.get(key, 0)) + 1
+
+
+def release_nico_cache_file(path: Optional[str]) -> None:
+    """再生終了時に参照を減らし、0 ならファイルを消す。"""
+    # 空は無視
+    if not path:
+        # 何もしない
+        return
+    try:
+        # 正規化
+        key = str(Path(path).resolve())
+    except OSError:
+        # 解決失敗
+        key = str(path)
+    # 参照
+    current = int(_NICO_CACHE_REFS.get(key, 0))
+    # 減算
+    if current <= 1:
+        # 最後の参照
+        _NICO_CACHE_REFS.pop(key, None)
+        try:
+            # ファイル削除
+            Path(key).unlink(missing_ok=True)
+        except OSError as exc:
+            # Windows のロック等
+            logger.debug("Failed to delete nico cache %s: %s", key, exc)
+    else:
+        # まだ使われている
+        _NICO_CACHE_REFS[key] = current - 1
+    # 容量超過なら古い未参照を消す
+    janitor_nico_cache()
+
+
+def janitor_nico_cache(keep_paths: Optional[set] = None) -> None:
+    """未参照かつ容量超過のニコニコキャッシュを古い順に消す。"""
+    # キュー残などの保護パス
+    protected = set()
+    # 呼び出し側指定
+    if keep_paths:
+        for item in keep_paths:
+            try:
+                protected.add(str(Path(str(item)).resolve()))
+            except OSError:
+                protected.add(str(item))
+    # cache が無ければ終わり
+    if not CACHE_DIR.exists():
+        # 未作成
+        return
+    # ファイル一覧
+    files = []
+    # 合計
+    total = 0
+    try:
+        # 直下のみ
+        for child in CACHE_DIR.iterdir():
+            # ファイル以外
+            if not child.is_file():
+                # 次へ
+                continue
+            try:
+                # stat
+                stat = child.stat()
+            except OSError:
+                # 消えた
+                continue
+            # 加算
+            total += int(stat.st_size)
+            # 候補
+            files.append((stat.st_mtime, child, int(stat.st_size)))
+    except OSError:
+        # 走査失敗
+        return
+    # 上限内
+    if total <= _NICO_CACHE_MAX_BYTES:
+        # 何もしない
+        return
+    # 古い順
+    files.sort(key=lambda item: item[0])
+    # 超過分を消す
+    for _mtime, child, size in files:
+        # まだ超過か
+        if total <= _NICO_CACHE_MAX_BYTES:
+            # 終了
+            break
+        try:
+            # 正規化キー
+            key = str(child.resolve())
+        except OSError:
+            # 次へ
+            continue
+        # 使用中は消さない
+        if int(_NICO_CACHE_REFS.get(key, 0)) > 0:
+            # 残す
+            continue
+        # キュー残も消さない
+        if key in protected:
+            continue
+        try:
+            # 削除
+            child.unlink(missing_ok=True)
+            # 合計を減らす
+            total -= size
+        except OSError:
+            # 使用中など
+            continue
+
+
 def _is_nico(url_or_query: str) -> bool:
     """ニコニコ動画のURLか判定する"""
     return ("nicovideo.jp" in url_or_query) or ("nico.ms" in url_or_query)
@@ -1398,6 +1553,14 @@ def _entry_to_track(entry: dict, *, is_downloaded_nico: bool = False) -> Track:
     )
 
 
+async def _run_music_extract_job(func, *, timeout: float, flag: YtdlpAbortFlag):
+    """抽出セマフォを取り、タイムアウト後もスレッド完了まで待つ。"""
+    # 同時抽出数を制限する
+    async with _get_extract_semaphore():
+        # wait_for 単体は使わない
+        return await run_ytdlp_job(func, timeout=timeout, flag=flag)
+
+
 async def ensure_stream(track: Track, ytdl_opts_override: Optional[dict] = None) -> Track:
     """
     Trackオブジェクトのstream_urlを検証・更新する (主にYouTubeなどの時間経過で無効になるURL用)。
@@ -1431,6 +1594,10 @@ async def ensure_stream(track: Track, ytdl_opts_override: Optional[dict] = None)
         # 動画のダウンロードは行わない
         "skip_download": True,
     })
+    # 中断フラグ
+    ensure_flag = YtdlpAbortFlag()
+    # hook を付ける
+    opts_for_ensure = attach_abort_hook(opts_for_ensure, ensure_flag)
 
     # yt-dlp をスレッド上で同期実行してストリーム情報とヘッダーを取得するローカル関数を定義する
     def _run_extract_single_info():
@@ -1490,7 +1657,11 @@ async def ensure_stream(track: Track, ytdl_opts_override: Optional[dict] = None)
             new_pipe_format,
             new_pipe_clients,
             new_pipe_use_cookies,
-        ) = await loop.run_in_executor(None, _run_extract_single_info)
+        ) = await _run_music_extract_job(
+            _run_extract_single_info,
+            timeout=_ENSURE_STREAM_DEADLINE_SEC,
+            flag=ensure_flag,
+        )
         # 取得した新しいストリームURLが有効か判定する
         if new_stream_url:
             # トラックオブジェクトのストリームURLを最新のものに更新する
@@ -1707,6 +1878,10 @@ async def extract(
             ytdl_final_opts["extract_flat"] = False
 
     extracted_info: Optional[dict] = None
+    # 抽出中断フラグ
+    extract_flag = YtdlpAbortFlag()
+    # hook を付ける
+    ytdl_final_opts = attach_abort_hook(ytdl_final_opts, extract_flag)
 
     def _run_yt_dlp_extraction():
         nonlocal extracted_info  # クロージャ内の変数を更新するため
@@ -1762,7 +1937,11 @@ async def extract(
             # フォールバック後も失敗した場合はエラーログを記録する
             logger.error("yt-dlp実行中に予期せぬエラー: %s (Query: %s)", e_gen, query)
 
-    await loop.run_in_executor(None, _run_yt_dlp_extraction)
+    await _run_music_extract_job(
+        _run_yt_dlp_extraction,
+        timeout=_EXTRACT_DEADLINE_SEC,
+        flag=extract_flag,
+    )
 
     if not extracted_info:  # 情報抽出に失敗した場合
         return None
@@ -2015,7 +2194,12 @@ async def search_candidates(query: str, source: str, *, limit: int = _SEARCH_RES
     loop = asyncio.get_running_loop()
     if source == "niconico":
         try:
-            tracks = await loop.run_in_executor(None, _search_niconico_snapshot, text, count)
+            nico_flag = YtdlpAbortFlag()
+            tracks = await _run_music_extract_job(
+                lambda: _search_niconico_snapshot(text, count),
+                timeout=30.0,
+                flag=nico_flag,
+            )
         except Exception as exc:
             logger.warning("Niconico search failed: %s", exc)
             return []
@@ -2044,7 +2228,9 @@ async def search_candidates(query: str, source: str, *, limit: int = _SEARCH_RES
         return info if isinstance(info, dict) else None
 
     try:
-        info = await loop.run_in_executor(None, _run)
+        search_flag = YtdlpAbortFlag()
+        opts = attach_abort_hook(opts, search_flag)
+        info = await _run_music_extract_job(_run, timeout=30.0, flag=search_flag)
     except Exception:
         logger.warning("Search failed (%s)", source, exc_info=True)
         return []

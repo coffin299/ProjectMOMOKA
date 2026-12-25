@@ -83,3 +83,12 @@ external_services:
       managed: false
       binary: cloudflared
       config_path: ''
+
+# メモリリーク再発検知用の定期計測（5〜10 分間隔の 1 行ログ）
+memory_monitor:
+  # 定期ログ間隔（秒）。下限 60
+  interval_seconds: 300
+  # true のときだけ tracemalloc を有効化する（常時有効化のオーバーヘッドを避ける）
+  tracemalloc_enabled: false
+  # tracemalloc 差分を出す RSS 閾値（バイト、既定 512 MiB）
+  tracemalloc_rss_threshold_bytes: 536870912
