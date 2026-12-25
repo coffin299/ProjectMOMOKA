@@ -68,7 +68,7 @@
 ### 2. 音楽再生機能
 
 両ボットでボイスチャンネル再生が可能です（キュー・ループ・シャッフルなど）。
-ストリーム取得失敗（HTTP 403 / NO audio / YouTube bot 認証要求等）時はエラーパネルを出し、`current_track` をクリアして次の `/play` が詰まらないように復旧します。YouTube のみ、失敗した `player_client` 以外の代替 client + cookie で 1 回リトライします（ニコニコ等の非 YouTube には適用しません）。パイプ側の yt-dlp が先に落ちた場合は FFmpeg の空待ちを打ち切り、プロセスツリーを回収してからリトライします。
+ストリーム取得失敗（HTTP 403 / NO audio / YouTube bot 認証要求 / SABR による音声 URL 欠落等）時はエラーパネルを出し、`current_track` をクリアして次の `/play` が詰まらないように復旧します。YouTube 抽出は、選択された音声フォーマットに実 URL がある場合だけ成功とし、PO Token があるときは cookie 無し・yt-dlp default client を先に試します。パイプ失敗時は同一曲で組み合わせを最大 3 回まで切り替えます（`mweb` + cookie は使いません）。NO audio が 3 曲連続したらキュー消費を止めて残キューを保持し、次の `/play` で再開できます（ニコニコ等の非 YouTube には適用しません）。パイプ側の yt-dlp が先に落ちた場合は FFmpeg の空待ちを打ち切り、プロセスツリーを回収してからリトライします。
 長時間曲（目安 1 時間超）で CDN / パイプが途中切断した場合は「曲終了→VC 退出」と誤認せず、再生位置から同一曲を最大 5 回まで自動再開します（YouTube パイプは `--download-sections` で途中から取り直す）。
 ただし **同一 VC への同時接続は不可**（負荷対策）。片方の Bot が接続中のチャンネルへ、もう一方は入れません。既に同居している場合は **ARONA（companion）のみ切断**し、PLANA を維持します。
 
@@ -570,8 +570,9 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 4. `http://127.0.0.1:4416/ping` がversion `1.3.1`を返すことを確認
 5. Providerビルドが無い場合はNode.js 20+をPATHへ入れ、`startMOMOKA.bat`を再実行
 6. `tv client ... DRM protected` が出る場合は、古い設定/プロセスではなく現行MOMOKAが起動したyt-dlpを使用しているか確認
-7. `Voice WS timeout; reconnecting in …`（WARN）は discord.py の一時切断＋自動再接続。再接続後に再生が戻れば問題なし。ループする場合はネットワークを確認
-8. Bot がサーバーミュート（マイクミュート）されていないか、Speak 権限があるかを確認（deafen＝スピーカーミュートは再生に影響しない）
+7. `Some web_embedded client https formats have been skipped as they are missing a URL` や SABR 警告のあと曲が約2秒ごとに飛ぶ場合は、選択音声に URL が無い試行を成功扱いしていないか、TTS+Music ログの `audio_url=` と `yt-dlp extract attempts:` を確認する。連続失敗で止まったキューは `/play` で再開する
+8. `Voice WS timeout; reconnecting in …`（WARN）は discord.py の一時切断＋自動再接続。再接続後に再生が戻れば問題なし。ループする場合はネットワークを確認
+9. Bot がサーバーミュート（マイクミュート）されていないか、Speak 権限があるかを確認（deafen＝スピーカーミュートは再生に影響しない）
 
 ### 画像生成ができない
 

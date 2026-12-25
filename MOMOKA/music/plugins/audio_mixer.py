@@ -499,6 +499,11 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         "confirm youre not a bot",
         "use --cookies",
         "login required",
+        # SABR / URL 欠落（extract をすり抜けた場合の保険）
+        "missing a url",
+        "missing a URL",
+        "sabr",
+        "formats have been skipped",
     )
 
     def __init__(
