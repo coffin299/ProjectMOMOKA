@@ -573,6 +573,7 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 7. `Some web_embedded client https formats have been skipped as they are missing a URL` や SABR 警告のあと曲が約2秒ごとに飛ぶ場合は、選択音声に URL が無い試行を成功扱いしていないか、TTS+Music ログの `audio_url=` と `yt-dlp extract attempts:` を確認する。連続失敗で止まったキューは `/play` で再開する
 8. `Voice WS timeout; reconnecting in …`（WARN）は discord.py の一時切断＋自動再接続。再接続後に再生が戻れば問題なし。ループする場合はネットワークを確認
 9. Bot がサーバーミュート（マイクミュート）されていないか、Speak 権限があるかを確認（deafen＝スピーカーミュートは再生に影響しない）
+10. `Playback error: name 'stream_url' is not defined` が出る場合は、`MusicAudioSource` 初期化でローカルキャッシュ判定が未定義名を見ていないか確認する
 
 ### 画像生成ができない
 

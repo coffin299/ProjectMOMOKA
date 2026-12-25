@@ -565,10 +565,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         # ローカルキャッシュファイルの参照を保持する
         self._local_cache_path: Optional[str] = None
         try:
-            # 実在するローカルファイルだけ対象
-            if stream_url and Path(str(stream_url)).is_file():
+            # コンストラクタ引数は source。実在するローカルファイルだけ対象
+            if isinstance(source, str) and source and Path(source).is_file():
                 # 正規化
-                self._local_cache_path = str(Path(str(stream_url)).resolve())
+                self._local_cache_path = str(Path(source).resolve())
                 # 再生中は消さない
                 retain_nico_cache_file(self._local_cache_path)
         except OSError:
@@ -1202,7 +1202,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         self._reap_process_job()
         # 先に FFmpeg を止める
         try:
-            super().cleanup()
+            # __init__ が親クラス初期化前に落ちた場合は _process が無い
+            if hasattr(self, "_process"):
+                # 通常どおり FFmpegPCMAudio を解放する
+                super().cleanup()
         finally:
             # yt-dlp パイププロセスを停止する
             if self._ytdlp_proc is not None:
