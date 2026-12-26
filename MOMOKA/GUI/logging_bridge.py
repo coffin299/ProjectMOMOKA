@@ -30,8 +30,12 @@ class QueueHandler(logging.Handler):
         """1 レコードをキューへ載せる。"""
         try:
             # (ロガー名, レベル名, 整形済み文言) のタプルで送る
+            formatted = self.format(record)
+            # emit 時点で 1 行を数 KB に切り詰める
+            if len(formatted) > 4000:
+                formatted = formatted[:4000] + "…"
             self.log_queue.put_nowait(
-                (record.name, record.levelname, self.format(record))
+                (record.name, record.levelname, formatted)
             )
         except queue.Full:
             # 満杯時は古いものを捨てて最新を優先する
@@ -43,8 +47,12 @@ class QueueHandler(logging.Handler):
                 pass
             try:
                 # 最新を再度入れる
+                formatted = self.format(record)
+                # 再投入時も同じ上限を掛ける
+                if len(formatted) > 4000:
+                    formatted = formatted[:4000] + "…"
                 self.log_queue.put_nowait(
-                    (record.name, record.levelname, self.format(record))
+                    (record.name, record.levelname, formatted)
                 )
             except queue.Full:
                 # それでもダメなら破棄

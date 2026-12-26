@@ -65,7 +65,7 @@
 **EN:** Mention `@PLANA` / `@ARONA` to start a conversation, then keep chatting with replies.
 
 - **JA:** 複数モデル対応（OpenAI、Gemini、NVIDIA NIM、OpenRouter、Numes など） · **EN:** Multiple models (OpenAI, Gemini, NVIDIA NIM, OpenRouter, Numes, and more)
-- **JA:** 会話履歴、Web検索、画像理解（対応モデル） · **EN:** Conversation history, web search, and image understanding (supported models)
+- **JA:** 会話履歴、Web検索、画像理解（対応モデル）。画像は収集段階で枚数・バイト予算を掛け、深い返信チェーンの古い画像は取得しない · **EN:** Conversation history, web search, and image understanding (supported models). Images are budgeted at collection time; older turns in a deep reply chain are not downloaded
 
 ![AI Chat](https://coffin299.github.io/ProjectMOMOKA/assets/images/conversation.png)
 
@@ -76,8 +76,8 @@
 
 ## Music Playback / 音楽再生
 
-**JA:** ボイスチャンネルで再生（キュー・ループ・シャッフルなど）。両ボット対応（同一 VC への同時接続は不可）。PCM ミキサーは NumPy で音楽+TTS を合成。ストリーム失敗時は状態を復旧し、次の `/play` が詰まらないようにします。YouTube の Deno / Node は V8 ヒープを 1024MB に制限し、再生停止時にプロセスツリーごと終了します。  
-**EN:** Play audio in voice channels with queue, loop, shuffle, and more. Both bots (same VC at once is not allowed). PCM mixer uses NumPy for music+TTS mix. Stream failures recover guild state so the next `/play` is not stuck. YouTube Deno / Node heaps are capped at 1024MB and the process tree is killed when playback stops.
+**JA:** ボイスチャンネルで再生（キュー・ループ・シャッフルなど）。両ボット対応（同一 VC への同時接続は不可）。PCM ミキサーは NumPy で音楽+TTS を合成。YouTube は選択音声に実 URL がある抽出だけを成功とし、SABR 等で NO audio が連続したらキューを保持したまま止め、次の `/play` で再開します。YouTube の Deno / Node は V8 ヒープを 1024MB に制限し、再生停止時にプロセスツリーごと終了します。  
+**EN:** Play audio in voice channels with queue, loop, shuffle, and more. Both bots (same VC at once is not allowed). PCM mixer uses NumPy for music+TTS mix. YouTube extraction succeeds only when the selected audio format has a real URL. After consecutive NO audio failures the queue is kept and playback pauses until the next `/play`. YouTube Deno / Node heaps are capped at 1024MB and the process tree is killed when playback stops.
 
 - YouTube / Spotify / ニコニコ動画 / その他 yt-dlp 対応ソース  
   **EN:** YouTube, Spotify, NicoNico, and other yt-dlp sources
@@ -115,6 +115,7 @@
 - **JA:** ゲーム統計（VALORANT、Rainbow Six Siege） · **EN:** Game trackers (VALORANT, Rainbow Six Siege)
 - **Party LFG** — **JA:** ギルド単位の4人パーティ募集（`/party`・日曜 0:00 JST リセット・**PLANA のみ**） · **EN:** Per-guild 4-player LFG (`/party`; Sunday 00:00 JST reset; **PLANA only**)
 - **Utilities** — `/help` · `/language user|guild` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
+- **JA:** 5 分間隔の `[MEM]` 定期ログで RSS・子プロセス・会話/メモリ件数・ディスク容量を記録し、GUI ログは 10MB × 5 でローテーションする · **EN:** A `[MEM]` snapshot every 5 minutes records RSS, child processes, conversation/memory counts, and disk usage; GUI logs rotate at 10MB × 5
 
 ---
 

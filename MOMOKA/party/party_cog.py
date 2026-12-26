@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Dict
@@ -24,6 +25,7 @@ from MOMOKA.party.service import (
     discard_party,
     guild_lock,
     list_parties,
+    sweep_unlocked_guild_locks,
     modify_note,
     modify_text,
 )
@@ -83,15 +85,58 @@ class PartyCog(commands.Cog):
         self.bot.add_dynamic_items(JoinButton, LeaveButton)
         # 日曜 0:00 JST の全削除ループを開始する。
         start_sunday_task(self.bot)
+        # 未使用ギルドロックの定期掃除
+        self._lock_sweep_task = asyncio.create_task(
+            self._sweep_guild_locks_loop(), name="party-lock-sweep"
+        )
         logger.info("パーティ DB を開きました: %s", self._database_path)
 
+    async def _sweep_guild_locks_loop(self) -> None:
+        """未ロックのギルド別ロックを定期削除する。"""
+        # 停止まで繰り返す
+        while True:
+            try:
+                # 1 時間ごと
+                await asyncio.sleep(3600)
+                # 未使用ロックを捨てる
+                sweep_unlocked_guild_locks()
+            except asyncio.CancelledError:
+                # unload
+                raise
+            except Exception:
+                # 掃除失敗でも続ける
+                pass
+
     async def cog_unload(self) -> None:
-        """日曜タスクを止める。"""
+        """日曜タスクを止め、動的ボタンと DB を外す。"""
         # bot に残したループ参照を取る。
         sunday_purge = getattr(self.bot, "sunday_purge", None)
         # 動いていればキャンセルする。
         if sunday_purge is not None and getattr(sunday_purge, "is_running", lambda: False)():
             sunday_purge.cancel()
+        # ロック掃除タスクを止める
+        lock_sweep = getattr(self, "_lock_sweep_task", None)
+        if lock_sweep is not None:
+            lock_sweep.cancel()
+        # 永続ボタンを外す
+        try:
+            self.bot.remove_dynamic_items(JoinButton, LeaveButton)
+        except Exception:
+            pass
+        # DB を閉じる
+        database = getattr(self.bot, "party_db", None)
+        if database is not None:
+            try:
+                close = getattr(database, "close", None)
+                if callable(close):
+                    close()
+            except Exception:
+                pass
+            # bot 属性を消す
+            try:
+                delattr(self.bot, "party_db")
+            except Exception:
+                setattr(self.bot, "party_db", None)
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -125,6 +170,12 @@ class PartyCog(commands.Cog):
         database = database_from(self.bot)
         # ギルド単位で直列化する。
         async with guild_lock(guild_id):
+            try:
+                from MOMOKA.utilities.memory_monitor import record_event
+
+                record_event("party_create")
+            except Exception:
+                pass
             # 募集を作成する。
             outcome = create_party(
                 database,

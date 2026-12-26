@@ -240,6 +240,8 @@ class TunnelFileServer:
         if not src.is_file():
             logger.error("media_share register: missing file")
             return None, None
+        # 件数・容量上限を超えたら最古を revoke する
+        await self._enforce_share_caps(incoming_bytes=int(src.stat().st_size))
         # TTL
         ttl = int(expire_seconds or self._config.expire_seconds)
         ttl = max(60, min(ttl, 172800))
@@ -273,6 +275,34 @@ class TunnelFileServer:
             ttl,
         )
         return token, url
+
+    async def _enforce_share_caps(self, *, incoming_bytes: int) -> None:
+        """総件数・総容量の上限を超えたら最古エントリを revoke する。"""
+        # 件数上限
+        max_entries = 32
+        # 容量上限（2 GiB）
+        max_bytes = 2 * 1024 * 1024 * 1024
+        async with self._lock:
+            # 上限内になるまで最古を消す
+            while self._entries:
+                # 現在件数
+                count = len(self._entries)
+                # 現在容量
+                total = 0
+                for entry in self._entries.values():
+                    try:
+                        total += int(entry.path.stat().st_size)
+                    except OSError:
+                        continue
+                # 追加後も上限内
+                if count < max_entries and (total + incoming_bytes) <= max_bytes:
+                    break
+                # 失効が近い／古いものを先に消す
+                oldest_token = min(
+                    self._entries.items(),
+                    key=lambda item: item[1].expires_at,
+                )[0]
+                await self._revoke_unlocked(oldest_token, delete_file=True)
 
     async def revoke(self, token: str) -> None:
         """トークンを無効化しストレージファイルと DB を更新する。"""

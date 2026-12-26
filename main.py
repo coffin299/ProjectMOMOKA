@@ -13,6 +13,7 @@ from discord.ext import commands, tasks
 from MOMOKA.GUI import attach_gui_logging, run_log_viewer_thread, set_bot_ref, set_dark_mode
 from MOMOKA.storage import NS_LOGGING_CHANNELS, get_default_settings_db
 from MOMOKA.utilities.command_i18n import CommandDescriptionTranslator
+from MOMOKA.utilities.memory_monitor import register_bot, start_memory_monitor
 from MOMOKA.utilities.restart_notice import shutdown_allowed_user_id
 from MOMOKA.version import VERSION, get_build_date, status_version_string
 
@@ -381,6 +382,19 @@ class Momoka(commands.Bot):
         self.status_templates = status_templates
         # ステータスローテーションタスクを開始する
         self.rotate_status.start()
+        # メモリ計測対象として登録する
+        register_bot(self)
+        # primary だけ定期計測を開始する（二重起動は内部で無視）
+        if self.bot_id == "plana":
+            # 設定が無ければ既定 5 分
+            monitor_cfg = {}
+            # bot.config から取る
+            raw_monitor = (self.config or {}).get("memory_monitor")
+            # dict なら使う
+            if isinstance(raw_monitor, dict):
+                monitor_cfg = raw_monitor
+            # 定期ログを開始する
+            start_memory_monitor(monitor_cfg)
 
         # Discord ログ出力は primary のみ有効化する
         if self.enable_discord_logging:

@@ -105,6 +105,15 @@ class Database:
         # executescript のあとでも、削除時にメンバーが残らないようにし直す。
         self._conn.execute("PRAGMA foreign_keys = ON")
 
+    def close(self) -> None:
+        """SQLite 接続を閉じる。"""
+        # 接続があれば閉じる
+        if getattr(self, "_conn", None) is not None:
+            # クローズ
+            self._conn.close()
+            # 再利用しない
+            self._conn = None
+
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """書き込みを即時ロックして、失敗したら巻き戻す。"""

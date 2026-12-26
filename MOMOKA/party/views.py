@@ -163,8 +163,8 @@ def build_card(party: Party) -> ui.LayoutView:
 
 def build_closed_view(name: str, reason: str) -> ui.LayoutView:
     """ボタンを外した解散表示。"""
-    # 編集後は操作できない。
-    view = ui.LayoutView(timeout=None)
+    # 解散表示は通常 timeout で ViewStore から外す
+    view = ui.LayoutView(timeout=600)
     # 解散理由だけを残す。
     view.add_item(
         ui.Container(

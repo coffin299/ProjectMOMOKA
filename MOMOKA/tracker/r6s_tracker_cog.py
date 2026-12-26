@@ -63,6 +63,12 @@ class APICache:
             del self.cache[cache_key]
         # 新しい値を記録する
         self.cache[key] = (value, now)
+        # LRU 上限
+        while len(self.cache) > 128:
+            # 最古キー
+            oldest = next(iter(self.cache))
+            # 捨てる
+            del self.cache[oldest]
 
     def clear(self) -> None:
         """Clear all cache"""

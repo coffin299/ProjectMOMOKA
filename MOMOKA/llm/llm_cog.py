@@ -48,6 +48,11 @@ from MOMOKA.llm.plugins import (
 from MOMOKA.llm.plugins.feedback_tool import FeedbackTool
 from MOMOKA.llm.concurrency import chat_limiter
 from MOMOKA.llm.llm_views import ThreadCreationView
+from MOMOKA.utilities.memory_monitor import (
+    current_rss_bytes,
+    log_image_processing,
+    record_event,
+)
 from MOMOKA.llm.message_utils import split_message_smartly
 from MOMOKA.llm.utils.waiting_view import WaitingLayoutView
 from MOMOKA.llm.memory_views import MemoryListLayoutView
@@ -430,8 +435,12 @@ class LLMCog(commands.Cog, name="llm"):
         if self.language_prompt: logger.info("Language prompt loaded from config for fallback.")
         self.http_session, self.bot.cfg = aiohttp.ClientSession(), self.llm_config
         self.conversation_threads: Dict[int, Dict[int, List[Dict[str, Any]]]] = {}  # {guild_id: {thread_id: messages}}
+        # スレッド最終更新時刻（TTL 掃除用）
+        self.conversation_thread_updated: Dict[int, Dict[int, float]] = {}
         self.message_to_thread: Dict[int, Dict[int, int]] = {}  # {guild_id: {message_id: thread_id}}
         self.llm_clients: Dict[str, openai.AsyncOpenAI] = {}
+        # LRU 用の最終利用時刻
+        self._llm_client_used_at: Dict[str, float] = {}
         self.provider_api_keys: Dict[str, List[str]] = {}
         self.provider_key_index: Dict[str, int] = {}
         self.model_reset_tasks: Dict[int, asyncio.Task] = {}
@@ -447,6 +456,8 @@ class LLMCog(commands.Cog, name="llm"):
         self.jst = timezone(timedelta(hours=+9))
         # 応答生成中メッセージ（message_id → Message）の追跡用辞書
         self._active_response_messages: Dict[int, discord.Message] = {}
+        # 追跡登録時刻（取りこぼし掃除用）
+        self._active_response_registered_at: Dict[int, float] = {}
         # 応答生成中ギルド数（GUI 稼働モニタ用・finally で必ず減算）
         self._active_llm_guild_counts: Dict[int, int] = {}
         # シャットダウン通知済みならストリーム編集を止めるためのフラグ
@@ -482,6 +493,10 @@ class LLMCog(commands.Cog, name="llm"):
         """Cog ロード時に期限切れ掃除とリセットタイマー復元を行う。"""
         # 永続化された expires_at を見て復元する
         await self._restore_channel_model_resets()
+        # 会話 TTL と追跡漏れを定期掃除する
+        if not getattr(self, "_history_sweep_task", None) or self._history_sweep_task.done():
+            # バックグラウンド掃除
+            self._history_sweep_task = asyncio.create_task(self._history_sweep_loop())
 
     def _bot_tag(self) -> str:
         """ログ用 Bot タグ。"""
@@ -712,7 +727,8 @@ class LLMCog(commands.Cog, name="llm"):
 
         # ユーザー別メモリは常時初期化（ツール有効化は active_tools）
         if MemoryManager:
-            plugins["MemoryManager"] = MemoryManager(self.bot)
+            # PLANA / ARONA は同じ SettingsDB を読むので 1 インスタンスを共有する
+            plugins["MemoryManager"] = MemoryManager.shared(self.bot)
 
         # role 別ツール一覧
         active_tools = self._active_tools_list()
@@ -745,6 +761,11 @@ class LLMCog(commands.Cog, name="llm"):
         )
 
     async def cog_unload(self):
+        # 定期掃除を止める
+        sweep = getattr(self, "_history_sweep_task", None)
+        if sweep is not None:
+            # キャンセル
+            sweep.cancel()
         await self.http_session.close()
         for task in self.model_reset_tasks.values(): task.cancel()
         logger.info(f"Cancelled {len(self.model_reset_tasks)} pending model reset tasks.")
@@ -767,6 +788,8 @@ class LLMCog(commands.Cog, name="llm"):
             return
         # message id をキーに Message オブジェクトを保存する
         self._active_response_messages[message.id] = message
+        # 登録時刻を残し、解除漏れを後から掃除できるようにする
+        self._active_response_registered_at[message.id] = time.time()
 
     def _unregister_active_response(self, message: Optional[discord.Message]) -> None:
         """応答生成中メッセージの追跡を解除する（再起動通知用）。"""
@@ -776,6 +799,25 @@ class LLMCog(commands.Cog, name="llm"):
             return
         # 辞書から該当 ID を取り除く（無ければ無視）
         self._active_response_messages.pop(message.id, None)
+        # 登録時刻も合わせて捨てる
+        self._active_response_registered_at.pop(message.id, None)
+
+    def _sweep_stale_active_responses(self, max_age_seconds: float = 1800.0) -> None:
+        """一定時間を超えた応答追跡エントリを保険で外す。"""
+        # 現在時刻
+        now = time.time()
+        # 期限切れ ID
+        stale_ids = [
+            message_id
+            for message_id, registered_at in list(self._active_response_registered_at.items())
+            if now - registered_at > max_age_seconds
+        ]
+        # 追跡辞書から外す
+        for message_id in stale_ids:
+            # メッセージ本体
+            self._active_response_messages.pop(message_id, None)
+            # 時刻
+            self._active_response_registered_at.pop(message_id, None)
 
     def _begin_active_llm_guild(self, guild_id: Optional[int]) -> None:
         """LLM 応答生成開始時にギルド稼働カウントを加算する。"""
@@ -1043,10 +1085,19 @@ class LLMCog(commands.Cog, name="llm"):
         if not model_string:
             logger.error("[%s] No default model is configured.", self._bot_tag())
             return None
-        if model_string in self.llm_clients: return self.llm_clients[model_string]
+        if model_string in self.llm_clients:
+            # 利用時刻を更新して LRU から外れにくくする
+            self._llm_client_used_at[model_string] = time.time()
+            return self.llm_clients[model_string]
         logger.info(f"[{self._bot_tag()}] Initializing LLM client '{model_string}' for channel {channel_id}")
         client = self._initialize_llm_client(model_string)
-        if client: self.llm_clients[model_string] = client
+        if client:
+            # キャッシュへ載せる
+            self.llm_clients[model_string] = client
+            # 利用時刻
+            self._llm_client_used_at[model_string] = time.time()
+            # 上限超過なら古いクライアントを閉じる
+            self._evict_llm_clients_if_needed()
         return client
 
     # 日本語 few-shot / キャラ設定より優先させる言語固定指示（config 非依存）
@@ -1757,7 +1808,11 @@ class LLMCog(commands.Cog, name="llm"):
             # 切断済みでも unload は続ける
             logger.warning("Failed to close LLM client: %s", error)
 
-    async def _collect_conversation_history(self, message: discord.Message) -> List[Dict[str, Any]]:
+    async def _collect_conversation_history(
+        self,
+        message: discord.Message,
+        image_budget: Optional[Dict[str, int]] = None,
+    ) -> List[Dict[str, Any]]:
         guild_id = message.guild.id if message.guild else 0  # DMの場合は0
         
         # ギルド固有の会話履歴を初期化
@@ -1781,9 +1836,22 @@ class LLMCog(commands.Cog, name="llm"):
             return self._truncate_conversation_history(history)
         
         history, current_msg, visited_ids = [], message, set()
+        # 返信チェーンの深さ上限（切り詰め後に捨てるターンの画像取得を防ぐ）
+        max_chain_turns = int(self.llm_config.get('max_messages', 10)) * 2
+        # これまで遡ったターン数
+        chain_turns = 0
+        # リクエスト全体の画像予算（新しい側から消費する）
+        if image_budget is None:
+            # 呼び出し側が渡さなければここで作る
+            image_budget = self._new_image_budget()
         while current_msg.reference and current_msg.reference.message_id:
             if current_msg.reference.message_id in visited_ids: break
+            # 深さ上限を超えたら画像も本文もこれ以上集めない
+            if chain_turns >= max_chain_turns:
+                break
             visited_ids.add(current_msg.reference.message_id)
+            # 1 ターン進める
+            chain_turns += 1
             try:
                 parent_msg = current_msg.reference.resolved or await message.channel.fetch_message(
                     current_msg.reference.message_id)
@@ -1793,7 +1861,7 @@ class LLMCog(commands.Cog, name="llm"):
                 if parent_msg.author != self.bot.user:
                     # 履歴ターンは親メッセージ自体の画像のみ（チェーン二重取り込みを防ぐ）
                     image_contents, text_content = await self._prepare_multimodal_content(
-                        parent_msg, include_reply_chain=False
+                        parent_msg, include_reply_chain=False, image_budget=image_budget
                     )
                     text_content = text_content.replace(f'<@!{self.bot.user.id}>', '').replace(f'<@{self.bot.user.id}>',
                                                                                                '').strip()
@@ -1824,9 +1892,38 @@ class LLMCog(commands.Cog, name="llm"):
         history.reverse()
         return self._truncate_conversation_history(history)
 
-    async def _process_image_url(self, url: str) -> Optional[Dict[str, Any]]:
-        # 画像バイト上限（未設定時は従来どおり 20 MiB）
-        max_image_bytes = int(self.llm_config.get('max_image_bytes', 20 * 1024 * 1024))
+    def _new_image_budget(self) -> Dict[str, int]:
+        """リクエスト全体の画像枚数・合計バイト予算を作る。"""
+        # 枚数上限
+        max_images = int(self.llm_config.get('max_images_per_request', 8))
+        # 1 枚上限
+        max_image_bytes = int(self.llm_config.get('max_image_bytes', 8 * 1024 * 1024))
+        # 合計バイト（未設定なら枚数×1枚上限）
+        max_total_bytes = int(
+            self.llm_config.get('max_request_image_bytes', max_images * max_image_bytes)
+        )
+        # 残量
+        return {
+            "remain_images": max(0, max_images),
+            "remain_bytes": max(0, max_total_bytes),
+            "max_image_bytes": max(0, max_image_bytes),
+        }
+
+    async def _process_image_url(
+        self,
+        url: str,
+        byte_budget: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        # 画像バイト上限（未設定時は既定 8 MiB）
+        max_image_bytes = int(self.llm_config.get('max_image_bytes', 8 * 1024 * 1024))
+        # リクエスト残予算があれば、それを超える取得自体をしない
+        if byte_budget is not None:
+            # 残予算が無ければ取得しない
+            if int(byte_budget) <= 0:
+                # ダウンロードせず終了
+                return None
+            # 1 枚上限と残予算の小さい方
+            max_image_bytes = min(max_image_bytes, int(byte_budget))
         try:
             # SSRF 対策付き GET（リダイレクト先も都度 DNS / プライベート IP 再検証）
             try:
@@ -1975,11 +2072,15 @@ class LLMCog(commands.Cog, name="llm"):
                     except Exception as gif_error:
                         logger.error(f"❌ Error processing GIF image: {gif_error}", exc_info=True)
                         return None
+                # 送信前に長辺を抑えて再圧縮し、base64 膨張を抑える
+                image_bytes, mime_type = self._resize_image_for_llm(image_bytes, mime_type)
                 encoded_image = base64.b64encode(image_bytes).decode('utf-8')
                 logger.debug(
                     f"🖼️ [IMAGE] Successfully processed image: {url[:100]}... (MIME: {mime_type}, Size: {len(image_bytes)} bytes)")
                 return {"type": "image_url",
-                        "image_url": {"url": f"data:{mime_type};base64,{encoded_image}", "detail": "auto"}}
+                        "image_url": {"url": f"data:{mime_type};base64,{encoded_image}", "detail": "auto"},
+                        "_source_bytes": len(image_bytes),
+                        "_b64_chars": len(encoded_image)}
             finally:
                 # SSRF ガード付き GET は手動取得のため必ず閉じる
                 if not response.closed:
@@ -1996,10 +2097,48 @@ class LLMCog(commands.Cog, name="llm"):
             logger.error(f"Error processing image URL {url}: {e}", exc_info=True)
             return None
 
+    def _resize_image_for_llm(self, image_bytes: bytes, mime_type: str) -> Tuple[bytes, str]:
+        """LLM 送信用に長辺を抑え、可能なら JPEG 再圧縮する。"""
+        # 長辺上限
+        max_side = int(self.llm_config.get("max_image_side", 1568))
+        try:
+            from PIL import Image
+
+            # 入力を開く
+            with Image.open(io.BytesIO(image_bytes)) as image:
+                # アニメ GIF 変換後などは先頭フレームだけ
+                frame = image.convert("RGB") if image.mode not in ("RGB", "L") else image.copy()
+            try:
+                # 長辺
+                width, height = frame.size
+                # 縮小が必要ならサムネイル
+                if max(width, height) > max_side:
+                    # 比率維持
+                    frame.thumbnail((max_side, max_side))
+                # 出力バッファ
+                output = io.BytesIO()
+                # JPEG で再圧縮
+                frame.save(output, format="JPEG", quality=85, optimize=True)
+                # バイト列
+                compressed = output.getvalue()
+                # 縮んだときだけ採用
+                if compressed and len(compressed) < len(image_bytes):
+                    # JPEG として返す
+                    return compressed, "image/jpeg"
+            finally:
+                # 変換結果を閉じる
+                frame.close()
+        except Exception:
+            # 失敗時は元データを使う
+            return image_bytes, mime_type
+        # 縮まなければ元データ
+        return image_bytes, mime_type
+
     async def _prepare_multimodal_content(
         self,
         message: discord.Message,
         include_reply_chain: bool = True,
+        image_budget: Optional[Dict[str, int]] = None,
     ) -> Tuple[List[Dict[str, Any]], str]:
         """画像を収集し、本文は対象メッセージのみ返す。
 
@@ -2043,7 +2182,7 @@ class LLMCog(commands.Cog, name="llm"):
         # 画像 URL だけチェーン全体から集める（本文は混ぜない）
         source_urls = []
         # 添付の早期スキップ用にバイト上限を取得する
-        max_image_bytes = int(self.llm_config.get('max_image_bytes', 20 * 1024 * 1024))
+        max_image_bytes = int(self.llm_config.get('max_image_bytes', 8 * 1024 * 1024))
         for msg in reversed(messages_to_scan):
             # 本文中の直リンク画像を拾う
             for url in IMAGE_URL_PATTERN.findall(msg.content):
@@ -2078,8 +2217,71 @@ class LLMCog(commands.Cog, name="llm"):
 
         # 設定上限まで画像をダウンロードして multimodal 化する
         max_images = self.llm_config.get('max_images', 1)
-        for url in source_urls[:max_images]:
-            if image_data := await self._process_image_url(url): image_inputs.append(image_data)
+        # 新しい画像を優先するため末尾側から見る
+        selected_urls = list(source_urls)
+        # メッセージ単位の枚数上限
+        if len(selected_urls) > int(max_images):
+            # 新しい側を残す
+            selected_urls = selected_urls[-int(max_images):]
+        # 予算が無ければこの場で作る
+        budget = image_budget if image_budget is not None else self._new_image_budget()
+        # 計測用
+        rss_before = current_rss_bytes()
+        # 元バイト合計
+        source_bytes = 0
+        # base64 文字数合計
+        b64_chars = 0
+        # 新しい URL から取得し、予算超過分はダウンロード自体をしない
+        for url in reversed(selected_urls):
+            # 枚数予算切れ
+            if int(budget.get("remain_images", 0)) <= 0:
+                # 以降は取得しない
+                break
+            # バイト予算切れ
+            if int(budget.get("remain_bytes", 0)) <= 0:
+                # 以降は取得しない
+                break
+            # ダウンロードと base64 化（残バイト予算を超える取得はしない）
+            image_data = await self._process_image_url(
+                url, byte_budget=int(budget.get("remain_bytes", 0))
+            )
+            # 失敗は飛ばす
+            if not image_data:
+                # 次へ
+                continue
+            # 実バイト
+            used_bytes = int(image_data.pop("_source_bytes", 0) or 0)
+            # base64 長
+            used_b64 = int(image_data.pop("_b64_chars", 0) or 0)
+            # 1 枚上限
+            if used_bytes > int(budget.get("max_image_bytes", used_bytes)):
+                # 予算外
+                continue
+            # 合計バイト超過ならこの画像は捨てる
+            if used_bytes > int(budget.get("remain_bytes", 0)):
+                # 古い側は以降スキップ
+                break
+            # 予算を消費する
+            budget["remain_images"] = int(budget.get("remain_images", 0)) - 1
+            # バイト残量
+            budget["remain_bytes"] = int(budget.get("remain_bytes", 0)) - used_bytes
+            # 計測加算
+            source_bytes += used_bytes
+            # base64 加算
+            b64_chars += used_b64
+            # 新しい順で取ったので先頭へ戻す
+            image_inputs.insert(0, image_data)
+        # 画像を処理したときだけマーカーを出す
+        if image_inputs:
+            # RSS と枚数を残す
+            log_image_processing(
+                image_count=len(image_inputs),
+                source_bytes=source_bytes,
+                base64_chars=b64_chars,
+                chain_depth=len(messages_to_scan),
+                rss_before=rss_before,
+                rss_after=current_rss_bytes(),
+            )
         # 上限超過時はチャンネルへ警告する（最新発話のチェーン収集時のみ）
         if include_reply_chain and len(source_urls) > max_images:
             try:
@@ -2233,7 +2435,56 @@ class LLMCog(commands.Cog, name="llm"):
         guild_log = f"guild='{message.guild.name}({message.guild.id})'" if message.guild else "guild='DM'"
         user_log = f"user='{message.author.name}({message.author.id})'"
         model_in_use = llm_client.model_name_for_api_calls
-        image_contents, text_content = await self._prepare_multimodal_content(message)
+        # 画像処理より前に並列枠を確保し、枠外リクエストが画像を落とさないようにする
+        slot_held = False
+        if chat_limiter is not None:
+            slot_held = await chat_limiter.try_acquire(message.channel.id, self.bot_id)
+            if not slot_held:
+                busy = self.llm_config.get("error_msg", {}).get(
+                    "busy_error",
+                    "⚠️ 現在混雑しています。しばらくしてからもう一度お試しください。\n"
+                    "⚠️ The bot is busy right now. Please try again shortly.",
+                )
+                await self._safe_reply(
+                    message,
+                    content=busy,
+                    view=self._create_support_view(),
+                    silent=True,
+                )
+                return
+        try:
+            return await self._handle_llm_message_with_slot(
+                message,
+                llm_client,
+                guild_log,
+                user_log,
+                model_in_use,
+                is_reply_to_bot,
+                is_mentioned,
+            )
+        finally:
+            # 早期 return でも枠を返す
+            if slot_held and chat_limiter is not None:
+                await chat_limiter.release(message.channel.id, self.bot_id)
+
+    async def _handle_llm_message_with_slot(
+        self,
+        message: discord.Message,
+        llm_client: Any,
+        guild_log: str,
+        user_log: str,
+        model_in_use: str,
+        is_reply_to_bot: bool,
+        is_mentioned: bool,
+    ) -> None:
+        """並列枠取得後の画像処理・履歴収集・応答生成。"""
+        # イベントマーカー
+        record_event("llm_mention")
+        # 最新発話と履歴で同じ画像予算を使う
+        image_budget = self._new_image_budget()
+        image_contents, text_content = await self._prepare_multimodal_content(
+            message, include_reply_chain=False, image_budget=image_budget
+        )
         text_content = text_content.replace(f'<@!{self.bot.user.id}>', '').replace(f'<@{self.bot.user.id}>', '').strip()
         if not text_content and not image_contents:
             error_key = 'empty_reply' if is_reply_to_bot and not is_mentioned else 'empty_mention_reply'
@@ -2269,7 +2520,9 @@ class LLMCog(commands.Cog, name="llm"):
         # language_prompt は _prepare_system_prompt 内で既に結合済み
         messages_for_api: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         # Discord 返信チェーンから会話履歴を収集する
-        conversation_history = await self._collect_conversation_history(message)
+        conversation_history = await self._collect_conversation_history(
+            message, image_budget=image_budget
+        )
         messages_for_api.extend(conversation_history)
         user_content_parts = []
         if text_content:
@@ -2292,23 +2545,6 @@ class LLMCog(commands.Cog, name="llm"):
             f"Messages structure: system={len(messages_for_api[0]['content'])} chars, "
             f"lang_enforced={'present' if 'Language Control' in messages_for_api[0]['content'] else 'absent'}"
         )
-        # 通常応答の並列枠を確保する
-        slot_held = False
-        if chat_limiter is not None:
-            slot_held = await chat_limiter.try_acquire(message.channel.id, self.bot_id)
-            if not slot_held:
-                busy = self.llm_config.get("error_msg", {}).get(
-                    "busy_error",
-                    "⚠️ 現在混雑しています。しばらくしてからもう一度お試しください。\n"
-                    "⚠️ The bot is busy right now. Please try again shortly.",
-                )
-                await self._safe_reply(
-                    message,
-                    content=busy,
-                    view=self._create_support_view(),
-                    silent=True,
-                )
-                return
         try:
             # スレッド作成ボタンは削除（常にFalse）
             is_first_response = False
@@ -2363,6 +2599,8 @@ class LLMCog(commands.Cog, name="llm"):
                 # 残ったターンもテキストだけにしてから戻す
                 trimmed = [self._text_only_history_message(entry) for entry in trimmed]
                 self.conversation_threads[guild_id][thread_id] = trimmed
+                # 最終更新時刻を残して TTL 掃除に使う
+                self.conversation_thread_updated.setdefault(guild_id, {})[thread_id] = time.time()
                 # 履歴から落ちたメッセージ ID を索引から外す
                 self._sync_thread_message_index(guild_id, thread_id, trimmed)
                 for sent in sent_messages:
@@ -2382,18 +2620,41 @@ class LLMCog(commands.Cog, name="llm"):
                 view=self._create_support_view(),
                 silent=True,
             )
-        finally:
-            # 並列枠を必ず解放する
-            if slot_held and chat_limiter is not None:
-                await chat_limiter.release(message.channel.id, self.bot_id)
 
     def _cleanup_old_threads(self):
+        # 追跡漏れの保険掃除
+        self._sweep_stale_active_responses()
+        # TTL（既定 7 日）
+        ttl_seconds = float(self.llm_config.get("conversation_thread_ttl_seconds", 7 * 24 * 3600))
+        # 現在時刻
+        now = time.time()
         for guild_id in list(self.conversation_threads.keys()):
             guild_threads = self.conversation_threads[guild_id]
+            # 期限切れスレッド
+            updated = self.conversation_thread_updated.get(guild_id) or {}
+            expired = [
+                thread_id
+                for thread_id in list(guild_threads.keys())
+                if now - float(updated.get(thread_id, now)) > ttl_seconds
+            ]
+            # 期限切れを削除
+            for thread_id in expired:
+                # 本体
+                guild_threads.pop(thread_id, None)
+                # 時刻
+                updated.pop(thread_id, None)
+                # 索引
+                if guild_id in self.message_to_thread:
+                    self.message_to_thread[guild_id] = {
+                        k: v for k, v in self.message_to_thread[guild_id].items()
+                        if v != thread_id
+                    }
             if len(guild_threads) > 100:
                 threads_to_remove = list(guild_threads.keys())[:len(guild_threads) - 100]
                 for thread_id in threads_to_remove:
                     del guild_threads[thread_id]
+                    # 時刻も捨てる
+                    updated.pop(thread_id, None)
                     if guild_id in self.message_to_thread:
                         self.message_to_thread[guild_id] = {
                             k: v for k, v in self.message_to_thread[guild_id].items() 
@@ -2401,6 +2662,58 @@ class LLMCog(commands.Cog, name="llm"):
                         }
                         # スレッド削除後も件数上限を掛ける
                         self._cap_message_index(guild_id)
+            # 空ギルドキーは残さない
+            if not guild_threads:
+                # 履歴
+                self.conversation_threads.pop(guild_id, None)
+                # 時刻
+                self.conversation_thread_updated.pop(guild_id, None)
+                # 索引
+                if guild_id in self.message_to_thread and not self.message_to_thread[guild_id]:
+                    # 空索引
+                    self.message_to_thread.pop(guild_id, None)
+
+    async def _history_sweep_loop(self) -> None:
+        """応答成功時以外でも会話 TTL 掃除を回す。"""
+        # 停止まで繰り返す
+        while True:
+            try:
+                # 1 時間ごと
+                await asyncio.sleep(3600)
+                # TTL / 件数 / 追跡漏れ
+                self._cleanup_old_threads()
+                # 応答時間トラッカーの空モデルキー
+                tracker = getattr(getattr(self, "tips_manager", None), "response_tracker", None)
+                times = getattr(tracker, "_times", None)
+                if isinstance(times, dict):
+                    for model_name, samples in list(times.items()):
+                        if not samples:
+                            times.pop(model_name, None)
+                # 画像モデルのチャンネル設定は参照時に TTL 判定する
+                generator = getattr(self, "image_generator", None)
+                used_at = getattr(generator, "_channel_model_used_at", None)
+                models = getattr(generator, "channel_models", None)
+                if isinstance(used_at, dict) and isinstance(models, dict):
+                    cutoff = time.time() - (30 * 24 * 3600)
+                    expired_models = False
+                    for channel_key, ts in list(used_at.items()):
+                        if float(ts) < cutoff:
+                            used_at.pop(channel_key, None)
+                            # 本体のチャンネル設定も捨てる
+                            if channel_key in models:
+                                models.pop(channel_key, None)
+                                expired_models = True
+                    # 永続側も合わせて消す
+                    if expired_models:
+                        save = getattr(generator, "_save_channel_models", None)
+                        if callable(save):
+                            await save()
+            except asyncio.CancelledError:
+                # Cog unload
+                raise
+            except Exception as exc:
+                # 掃除失敗でもループは続ける
+                logger.warning("history sweep failed: %s", exc)
 
     async def _handle_llm_streaming_response(
         self,
@@ -3013,13 +3326,15 @@ class LLMCog(commands.Cog, name="llm"):
                                                                          "There was no response from the AI. Please try rephrasing your message.\nAIから応答がありませんでした。表現を変えてもう一度お試しください。");
                     logger.warning(
                         f"⚠️ Empty response from LLM (Finish reason: {finish_reason})")
-                await self._replace_waiting_with_content(
+                sent_message = await self._replace_waiting_with_content(
                     sent_message,
                     channel,
                     f"❌ **Error / エラー** ❌\n\n{error_msg}",
                     view=self._create_support_view(),
                     track_active=True,
                 )
+                # 空応答は完了扱いなので追跡を外す
+                self._unregister_active_response(sent_message)
                 return None, "", None
         finally:
             # image_generator ツールが準備したカードは、LLM の最終本文を
@@ -3111,19 +3426,81 @@ class LLMCog(commands.Cog, name="llm"):
         """モデル文字列に対応するクライアントをキャッシュ優先で取得する。"""
         # 既に初期化済みならキャッシュを返す
         if model_string in self.llm_clients:
+            # LRU 時刻を更新する
+            self._llm_client_used_at[model_string] = time.time()
             return self.llm_clients[model_string]
         # 未初期化なら新規作成する
         client = self._initialize_llm_client(model_string)
         # 成功時のみキャッシュへ登録する
         if client:
             self.llm_clients[model_string] = client
+            # 利用時刻
+            self._llm_client_used_at[model_string] = time.time()
+            # 上限超過分を閉じる
+            self._evict_llm_clients_if_needed()
         # 作成結果（失敗時は None）を返す
         return client
 
+    def _evict_llm_clients_if_needed(self, max_clients: int = 16) -> None:
+        """llm_clients が上限を超えたら古いものから close 予約する。"""
+        # 上限内なら何もしない
+        if len(self.llm_clients) <= max_clients:
+            # そのまま
+            return
+        # 利用が古い順
+        ordered = sorted(
+            self.llm_clients.keys(),
+            key=lambda key: self._llm_client_used_at.get(key, 0.0),
+        )
+        # 超過分
+        overflow = len(self.llm_clients) - max_clients
+        # 古いキーから外す
+        for key in ordered[:overflow]:
+            # キャッシュから外す
+            client = self.llm_clients.pop(key, None)
+            # 時刻も捨てる
+            self._llm_client_used_at.pop(key, None)
+            # クライアントがあれば猶予後 close
+            if client is not None:
+                # 実行中ループがあれば追跡タスクで閉じる
+                try:
+                    # ループ取得
+                    loop = asyncio.get_running_loop()
+                    # 即 close せず短い猶予を置く
+                    loop.create_task(self._close_llm_client_later(client))
+                except RuntimeError:
+                    # ループ外なら参照を捨てるだけ
+                    pass
+
+    async def _close_llm_client_later(self, client: Any, delay: float = 30.0) -> None:
+        """進行中リクエストの完走を待ってからクライアントを閉じる。"""
+        try:
+            # 猶予
+            await asyncio.sleep(delay)
+            # 接続プールを閉じる
+            await self._close_llm_client(client)
+        except Exception as error:  # noqa: BLE001
+            # close 失敗は警告だけ
+            logger.warning("Deferred LLM client close failed: %s", error)
+
     def _reset_llm_runtime_state(self) -> None:
         """llm_config 差し替え後に API キー・クライアント等のキャッシュを作り直す。"""
+        # 旧クライアントを退避してから辞書を空にする
+        old_clients = list(self.llm_clients.values())
         # 古い API キーを保持したクライアントを破棄する（生成中の応答は旧クライアントで完走）
         self.llm_clients.clear()
+        # LRU 時刻も捨てる
+        self._llm_client_used_at.clear()
+        # 旧クライアントは猶予後に閉じる
+        for client in old_clients:
+            try:
+                # ループがあれば追跡タスク
+                loop = asyncio.get_running_loop()
+                # 進行中応答を壊さない
+                loop.create_task(self._close_llm_client_later(client))
+            except RuntimeError:
+                # ループ外
+                pass
         # プロバイダー別 API キー一覧を破棄する（次回クライアント生成時に再収集）
         self.provider_api_keys.clear()
         # キーローテーション位置を先頭に戻す
@@ -4293,11 +4670,34 @@ class LLMCog(commands.Cog, name="llm"):
                     content="⚠️ **Input Required / 入力が必要です** ⚠️\n\nPlease enter a message.\nメッセージを入力してください。",
                     view=self._create_support_view())
                 return
+            # 画像処理より前に並列枠を確保する
+            slot_held = False
+            channel_id = interaction.channel_id
+            if chat_limiter is not None and channel_id is not None:
+                slot_held = await chat_limiter.try_acquire(channel_id, self.bot_id)
+                if not slot_held:
+                    busy = self.llm_config.get("error_msg", {}).get(
+                        "busy_error",
+                        "⚠️ 現在混雑しています。しばらくしてからもう一度お試しください。\n"
+                        "⚠️ The bot is busy right now. Please try again shortly.",
+                    )
+                    await interaction.followup.send(content=busy, view=self._create_support_view())
+                    return
             model_in_use, image_contents = llm_client.model_name_for_api_calls, []
             if image_url:
-                if image_data := await self._process_image_url(image_url):
+                if image_data := await self._process_image_url(
+                    image_url,
+                    byte_budget=int(self._new_image_budget().get("remain_bytes", 0)),
+                ):
+                    # 内部計測キーは API へ渡さない
+                    image_data.pop("_source_bytes", None)
+                    image_data.pop("_b64_chars", None)
                     image_contents.append(image_data)
                 else:
+                    if slot_held and chat_limiter is not None and channel_id is not None:
+                        await chat_limiter.release(channel_id, self.bot_id)
+                        # 外側 finally での二重解放を防ぐ
+                        slot_held = False
                     await interaction.followup.send(
                         content="⚠️ **Image Error / 画像エラー** ⚠️\n\nFailed to process the specified image URL.\n指定された画像URLの処理に失敗しました。",
                         view=self._create_support_view())
@@ -4334,19 +4734,6 @@ class LLMCog(commands.Cog, name="llm"):
             # ユーザーメッセージを API 用リストへ追加する
             messages_for_api.append({"role": "user", "content": user_content_parts})
             logger.info(f"🔵 [API] Sending {len(messages_for_api)} messages to LLM")
-            # 通常応答の並列枠を確保する
-            slot_held = False
-            channel_id = interaction.channel_id
-            if chat_limiter is not None and channel_id is not None:
-                slot_held = await chat_limiter.try_acquire(channel_id, self.bot_id)
-                if not slot_held:
-                    busy = self.llm_config.get("error_msg", {}).get(
-                        "busy_error",
-                        "⚠️ 現在混雑しています。しばらくしてからもう一度お試しください。\n"
-                        "⚠️ The bot is busy right now. Please try again shortly.",
-                    )
-                    await interaction.followup.send(content=busy, view=self._create_support_view())
-                    return
             try:
                 model_name = llm_client.model_name_for_api_calls
                 # /chat: app → guild → en（ルーター後に上書き）
@@ -4468,6 +4855,8 @@ class LLMCog(commands.Cog, name="llm"):
                 # 並列枠を必ず解放する
                 if slot_held and chat_limiter is not None and channel_id is not None:
                     await chat_limiter.release(channel_id, self.bot_id)
+                    # 外側 finally での二重解放を防ぐ
+                    slot_held = False
         except openai.RateLimitError as e:
             # クォータ枯渇は想定内
             logger.warning("[%s] ⚠️ /chat rate limit / quota exhausted: %s", self._bot_tag(), e)
@@ -4489,6 +4878,18 @@ class LLMCog(commands.Cog, name="llm"):
                     await interaction.followup.send(content=error_msg, view=self._create_support_view())
             except discord.HTTPException:
                 pass
+        finally:
+            # 画像処理前後の例外でも枠を返す（内側 finally と二重解放しない）
+            if (
+                "slot_held" in locals()
+                and slot_held
+                and chat_limiter is not None
+                and interaction.channel_id is not None
+            ):
+                # 解放済みなら何もしない実装に任せる
+                await chat_limiter.release(interaction.channel_id, self.bot_id)
+                # 二重解放防止
+                slot_held = False
 
 
     async def model_autocomplete(self, interaction: discord.Interaction, current: str) -> List[

@@ -6,7 +6,6 @@ import os
 import shlex
 import signal
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -23,6 +22,11 @@ from MOMOKA.music.plugins.process_tree import (
     KillJob,
     child_process_env,
     popen_in_job,
+)
+
+from MOMOKA.music.plugins.ytdlp_wrapper import (
+    release_nico_cache_file,
+    retain_nico_cache_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -495,6 +499,11 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         "confirm youre not a bot",
         "use --cookies",
         "login required",
+        # SABR / URL 欠落（extract をすり抜けた場合の保険）
+        "missing a url",
+        "missing a URL",
+        "sabr",
+        "formats have been skipped",
     )
 
     def __init__(
@@ -515,8 +524,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         options: Optional[str] = None,
         **kwargs,
     ):
-        # stderrを一時ファイルにリダイレクト（PIPEより確実にエラーを捕捉できる）
-        self._stderr_file = tempfile.TemporaryFile(mode="w+b")
+        # FFmpeg stderr はポンプ＋末尾 deque で保持する
+        self._stderr_file = None
+        # FFmpeg stderr ポンプ
+        self._ffmpeg_stderr_pump: Optional[ChildProcessLogPump] = None
         # ストリームURLを保持（エラーログ用）
         self._stream_url = source if isinstance(source, str) else "(pipe)"
         # 署名・IP等を含むクエリを除去したログ専用URLを保持する。
@@ -551,6 +562,18 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         self._process_job: Optional[KillJob] = KillJob.create()
         # yt-dlp stderrを常時排出するログポンプ（未使用時はNone）
         self._ytdlp_stderr_pump: Optional[ChildProcessLogPump] = None
+        # ローカルキャッシュファイルの参照を保持する
+        self._local_cache_path: Optional[str] = None
+        try:
+            # コンストラクタ引数は source。実在するローカルファイルだけ対象
+            if isinstance(source, str) and source and Path(source).is_file():
+                # 正規化
+                self._local_cache_path = str(Path(source).resolve())
+                # 再生中は消さない
+                retain_nico_cache_file(self._local_cache_path)
+        except OSError:
+            # パス判定失敗は無視
+            self._local_cache_path = None
         # 一度も PCM を出せずに終了したか
         self.no_audio_failure: bool = False
         # yt-dlp / FFmpeg 側が HTTP 403 だったか
@@ -684,8 +707,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
                     executable=executable,
                     args=ffmpeg_args,
                     stdin=self._ytdlp_proc.stdout,
-                    stderr=self._stderr_file,
+                    stderr=subprocess.PIPE,
                 )
+                # FFmpeg stderr をポンプする
+                self._start_ffmpeg_stderr_pump()
                 # 親プロセス側の stdout ハンドルを閉じ、FFmpeg 側だけが読めるようにする
                 if self._ytdlp_proc.stdout:
                     # 親の複製 FD を閉じる
@@ -725,8 +750,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
                 executable=executable,
                 args=ffmpeg_args,
                 stdin=subprocess.DEVNULL,
-                stderr=self._stderr_file,
+                stderr=subprocess.PIPE,
             )
+            # FFmpeg stderr をポンプする
+            self._start_ffmpeg_stderr_pump()
             # 直接再生の FFmpeg もジョブへ入れる
             self._assign_ffmpeg_to_job()
 
@@ -818,17 +845,14 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         if ffmpeg_proc is not None:
             # 初期化途中の ffmpeg もツリーごと止める
             _terminate_process_tree(ffmpeg_proc)
-        # 初期化時に作成したFFmpeg stderr一時ファイルを閉じる
-        if self._stderr_file is not None:
+        # FFmpeg stderr ポンプを止める
+        if self._ffmpeg_stderr_pump is not None:
             try:
-                # TemporaryFileを閉じてハンドルを解放する
-                self._stderr_file.close()
+                self._ffmpeg_stderr_pump.stop()
             except Exception:
-                # 既に閉じられていても初期化失敗を隠さない
                 pass
             finally:
-                # 以後の二重クローズを避けるため参照を消す
-                self._stderr_file = None
+                self._ffmpeg_stderr_pump = None
 
     def get_produced_audio_seconds(self) -> float:
         """実 PCM を出した累積秒数を返す（起動時の無音パディングは含めない）。"""
@@ -1128,18 +1152,32 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
 
         return b""
 
+    def _start_ffmpeg_stderr_pump(self) -> None:
+        """FFmpeg stderr をポンプして末尾だけ保持する。"""
+        # プロセス
+        proc = getattr(self, "_process", None)
+        # stderr が無ければ何もしない
+        if proc is None or proc.stderr is None:
+            return
+        # ポンプ
+        self._ffmpeg_stderr_pump = ChildProcessLogPump(
+            proc.stderr,
+            logger=logger,
+            level=logging.DEBUG,
+            label=f"ffmpeg-{self.guild_id}",
+        )
+        # 開始
+        self._ffmpeg_stderr_pump.start()
+
     def _read_stderr_file(self) -> str:
-        """一時ファイルからFFmpegのstderrを読み取る。"""
+        """ポンプが保持する FFmpeg stderr 末尾を返す。"""
         try:
-            if not self._stderr_file:
-                return "(no stderr file)"
-            self._stderr_file.seek(0)
-            raw = self._stderr_file.read(4096)
-            if raw:
-                return raw.decode("utf-8", errors="replace").strip()
-            return "(empty)"
+            if self._ffmpeg_stderr_pump is None:
+                return "(no stderr pump)"
+            snapshot = self._ffmpeg_stderr_pump.snapshot()
+            return snapshot or "(empty)"
         except Exception as e:
-            return f"(stderr file read error: {e})"
+            return f"(stderr pump read error: {e})"
 
     def _read_ytdlp_stderr(self) -> str:
         """ログポンプが保持するyt-dlp stderr末尾を返す。"""
@@ -1164,7 +1202,10 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
         self._reap_process_job()
         # 先に FFmpeg を止める
         try:
-            super().cleanup()
+            # __init__ が親クラス初期化前に落ちた場合は _process が無い
+            if hasattr(self, "_process"):
+                # 通常どおり FFmpegPCMAudio を解放する
+                super().cleanup()
         finally:
             # yt-dlp パイププロセスを停止する
             if self._ytdlp_proc is not None:
@@ -1198,13 +1239,19 @@ class MusicAudioSource(discord.FFmpegPCMAudio):
                         pass
                     # 参照をクリアする
                     self._ytdlp_proc = None
-            # 一時ファイルをクローズ（自動削除される）
+            # FFmpeg stderr ポンプを止める
             try:
-                if self._stderr_file:
-                    self._stderr_file.close()
-                    self._stderr_file = None
+                if self._ffmpeg_stderr_pump is not None:
+                    self._ffmpeg_stderr_pump.stop()
+                    self._ffmpeg_stderr_pump = None
             except Exception:
                 pass
+            # ニコニコ等のローカルキャッシュを解放する
+            if getattr(self, "_local_cache_path", None):
+                # 参照が 0 なら削除
+                release_nico_cache_file(self._local_cache_path)
+                # 二重解放を防ぐ
+                self._local_cache_path = None
 
 
 class TTSAudioSource(discord.FFmpegPCMAudio):

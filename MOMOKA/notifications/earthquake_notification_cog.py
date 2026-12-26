@@ -464,6 +464,12 @@ class EarthquakeTsunamiCog(
         embed.set_footer(text=notification_embed_footer())
         # P2Pquake のロゴを表示する
         embed.set_thumbnail(url="https://www.p2pquake.net/images/QuakeLogo_100x100.png")
+        try:
+            from MOMOKA.utilities.memory_monitor import record_event
+
+            record_event("earthquake_notify")
+        except Exception:
+            pass
         # 取消は震度フィルタに関わらず、設定済み EEW チャンネルへ通知する
         return await self.send_embed_to_channels(
             embed,

@@ -161,7 +161,7 @@ class ChildProcessLogPump:
             # EOFまたは停止要求まで1行ずつ読み取る。
             while not self._stop_event.is_set():
                 # テキスト・バイナリ共通で1行を取得する。
-                raw_line = stream.readline()
+                raw_line = stream.readline(8192)
                 # 空文字または空bytesはEOFなので終了する。
                 if not raw_line:
                     # 読み取りループを抜ける。

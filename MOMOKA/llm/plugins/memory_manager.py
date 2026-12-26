@@ -12,6 +12,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# プロセス内で共有する MemoryManager（PLANA / ARONA が同じ DB を読む）
+_SHARED_MEMORY_MANAGER: Optional["MemoryManager"] = None
+
 
 class MemoryManager:
     """
@@ -63,6 +66,18 @@ class MemoryManager:
             total_entries,
             len(self.memories),
         )
+
+    @classmethod
+    def shared(cls, bot: "commands.Bot") -> "MemoryManager":
+        """同一データソースなら既存インスタンスを返す。"""
+        # 共有参照
+        global _SHARED_MEMORY_MANAGER
+        # 未作成なら作る
+        if _SHARED_MEMORY_MANAGER is None:
+            # 初回だけロードする
+            _SHARED_MEMORY_MANAGER = cls(bot)
+        # 共有インスタンス
+        return _SHARED_MEMORY_MANAGER
 
     def _load_cache(self) -> Dict[str, List[str]]:
         """SettingsDB から全ユーザーメモをキャッシュへ読み込む。"""

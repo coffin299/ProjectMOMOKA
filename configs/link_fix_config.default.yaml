@@ -26,7 +26,7 @@ link_fix:
   # 旧互換キー。footnote_ja / footnote_en 未設定環境向けフォールバック（コード側でも参照可）
   footnote: "Manage via `/linkfix`"
   # Twitter / Bluesky などの翻訳ボタン付き View の有効期限（秒）
-  translation_view_timeout: 3600
+  translation_view_timeout: 900
 
   # ---------------------------------------------------------------------------
   # sites: サイト別のマッチ・書き換え定義（UI の選択肢と実際の書き換えが同じ定義を参照）

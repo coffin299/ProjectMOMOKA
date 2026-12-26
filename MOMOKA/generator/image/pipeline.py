@@ -70,6 +70,8 @@ class LocalTxt2ImgPipeline:
         # LRUキャッシュ: OrderedDictで実装（最近使用したものが最後に移動）
         self._pipeline_cache: OrderedDict[str, StableDiffusionPipeline | StableDiffusionXLPipeline] = OrderedDict()
         self._lock = asyncio.Lock()
+        # 生成全体を 1 本に直列化する
+        self._generate_sem = asyncio.Semaphore(1)
         self.max_cache_size = max_cache_size  # 最大キャッシュ数（デフォルト: 1モデルのみ保持）
         
         # メモリ最適化設定（8GB VRAM対応）
@@ -237,7 +239,14 @@ class LocalTxt2ImgPipeline:
                 torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
                 safety_checker=None,
             )
-        except TypeError as exc:
+        except Exception as load_exc:
+            # ロード失敗時は CUDA キャッシュを捨てる
+            if self.device == "cuda" and torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            # TypeError 以外は再送出
+            if not isinstance(load_exc, TypeError):
+                raise
+            exc = load_exc
             # text_encoder_2 エラーが発生した場合、SDXLパイプラインを試す
             if "text_encoder_2" in str(exc) and not is_sdxl:
                 logger.warning(
@@ -339,14 +348,18 @@ class LocalTxt2ImgPipeline:
         params: GenerationParams,
         progress_callback: Optional[Callable[[int, int, object], None]] = None,
     ) -> bytes:
-        async with self._lock:
-            self._cancel_idle_unload()
-            self._active_generations += 1
-        try:
-            return await self._generate_locked_load(model, params, progress_callback)
-        finally:
-            self._active_generations -= 1
-            self._schedule_idle_unload()
+        async with self._generate_sem:
+            async with self._lock:
+                self._cancel_idle_unload()
+                self._active_generations += 1
+            try:
+                return await self._generate_locked_load(model, params, progress_callback)
+            except asyncio.CancelledError:
+                # キャンセルでもスレッド完了まで active を維持する
+                raise
+            finally:
+                self._active_generations -= 1
+                self._schedule_idle_unload()
 
     async def _generate_locked_load(
         self,
@@ -393,7 +406,16 @@ class LocalTxt2ImgPipeline:
                 invocation_kwargs["callback_steps"] = 1
             return pipeline(**invocation_kwargs).images[0]
 
-        image: Image.Image = await loop.run_in_executor(None, _run_pipeline)
+        worker = loop.run_in_executor(None, _run_pipeline)
+        try:
+            image: Image.Image = await worker
+        except asyncio.CancelledError:
+            # スレッドが終わるまで待つ
+            try:
+                await worker
+            except Exception:
+                pass
+            raise
 
         buffer = BytesIO()
         await loop.run_in_executor(None, lambda: image.save(buffer, format="PNG"))
