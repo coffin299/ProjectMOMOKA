@@ -29,7 +29,7 @@ support:
   # Discord ユーザー名（表示用）
   discord_id: coffin299
   # tips / 障害案内などで使う公式サイト・ドキュメント URL
-  docs_url: https://momoka-project.com
+  docs_url: https://coffin299.github.io/ProjectMOMOKA
 
 # Ko-fi など寄付リンク（LLM/音楽 UI は控えめ、/help は明示）
 donation:

@@ -18,13 +18,13 @@ Also see: [bot_listing_topgg.md](bot_listing_topgg.md) (top.gg / image-friendly 
 
 ## Official links
 
-- Website: https://momoka-project.com/
+- Website: https://coffin299.github.io/ProjectMOMOKA/
 - Invite: https://discord.com/oauth2/authorize?client_id=1031673203774464160&permissions=36826112&scope=bot%20applications.commands
 - Support Discord: https://discord.gg/H79HKKqx3s
-- Commands: https://momoka-project.com/commands.html
-- FAQ: https://momoka-project.com/faq.html
-- Terms: https://momoka-project.com/terms.html
-- Privacy: https://momoka-project.com/privacy.html
+- Commands: https://coffin299.github.io/ProjectMOMOKA/commands/
+- FAQ: https://coffin299.github.io/ProjectMOMOKA/faq/
+- Terms: https://coffin299.github.io/ProjectMOMOKA/terms/
+- Privacy: https://coffin299.github.io/ProjectMOMOKA/privacy/
 - Source: https://github.com/coffin299/ProjectMOMOKA
 
 ---
@@ -48,7 +48,7 @@ PLANA — multi-model AI chat, music (YouTube/Spotify & more), and media downloa
 ### Application Description (≤400)
 
 ```
-PLANA is a multi-functional Discord bot. Chat with AI by @mentioning PLANA, then keep going with replies (multi-model, web search, image understanding). Play music from YouTube, Spotify, and more. Download video/audio with /download_video and /download_audio. Also TTS, Link Fix, notifications, and utilities. Site: https://momoka-project.com/
+PLANA is a multi-functional Discord bot. Chat with AI by @mentioning PLANA, then keep going with replies (multi-model, web search, image understanding). Play music from YouTube, Spotify, and more. Download video/audio with /download_video and /download_audio. Also TTS, Link Fix, notifications, and utilities. Site: https://coffin299.github.io/ProjectMOMOKA/
 ```
 
 ---
@@ -64,7 +64,7 @@ PLANA — マルチモデルAI対話、音楽再生（YouTube/Spotify等）、�
 ### Application Description (≤400)
 
 ```
-PLANAは多機能Discordボットです。@メンションでAI対話を始め、リプライで会話を継続（マルチモデル・Web検索・画像理解）。YouTube/Spotify等の音楽再生。/download_video・/download_audioでメディア取得。TTS・Link Fix・通知・ユーティリティも。サイト: https://momoka-project.com/
+PLANAは多機能Discordボットです。@メンションでAI対話を始め、リプライで会話を継続（マルチモデル・Web検索・画像理解）。YouTube/Spotify等の音楽再生。/download_video・/download_audioでメディア取得。TTS・Link Fix・通知・ユーティリティも。サイト: https://coffin299.github.io/ProjectMOMOKA/
 ```
 
 ---
@@ -119,11 +119,11 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 ## Get started
 
 1. [Invite PLANA](https://discord.com/oauth2/authorize?client_id=1031673203774464160&permissions=36826112&scope=bot%20applications.commands)
-2. Run `/help` in your server, or see the [command list](https://momoka-project.com/commands.html)
+2. Run `/help` in your server, or see the [command list](https://coffin299.github.io/ProjectMOMOKA/commands/)
 
-**Website:** [momoka-project.com](https://momoka-project.com/)  
-**Support:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://momoka-project.com/faq.html)  
-**Legal:** [Terms](https://momoka-project.com/terms.html) · [Privacy](https://momoka-project.com/privacy.html)
+**Website:** [coffin299.github.io/ProjectMOMOKA](https://coffin299.github.io/ProjectMOMOKA/)  
+**Support:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/)  
+**Legal:** [Terms](https://coffin299.github.io/ProjectMOMOKA/terms/) · [Privacy](https://coffin299.github.io/ProjectMOMOKA/privacy/)
 ```
 
 ---
@@ -178,9 +178,9 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 ## はじめに
 
 1. [PLANA を招待](https://discord.com/oauth2/authorize?client_id=1031673203774464160&permissions=36826112&scope=bot%20applications.commands)
-2. サーバーで `/help`、または [コマンド一覧](https://momoka-project.com/commands.html)
+2. サーバーで `/help`、または [コマンド一覧](https://coffin299.github.io/ProjectMOMOKA/commands/)
 
-**公式サイト:** [momoka-project.com](https://momoka-project.com/)  
-**サポート:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://momoka-project.com/faq.html)  
-**法務:** [利用規約](https://momoka-project.com/terms.html) · [プライバシー](https://momoka-project.com/privacy.html)
+**公式サイト:** [coffin299.github.io/ProjectMOMOKA](https://coffin299.github.io/ProjectMOMOKA/)  
+**サポート:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/)  
+**法務:** [利用規約](https://coffin299.github.io/ProjectMOMOKA/terms/) · [プライバシー](https://coffin299.github.io/ProjectMOMOKA/privacy/)
 ```

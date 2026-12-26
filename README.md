@@ -7,7 +7,7 @@
 **JA:** 多機能 Discord ボット — PLANA（主）+ ARONA（コンパニオン）。AIチャット・音楽・読み上げ・通知・Link Fix・画像生成（Modal GPU）など。  
 **EN:** Multi-functional Discord bot — PLANA (primary) + ARONA (companion). AI chat, music, TTS, notifications, Link Fix, image generation (Modal GPU), and more.
 
-[![Website](https://img.shields.io/badge/Website-momoka--project.com-1c1917?style=for-the-badge)](https://momoka-project.com/)
+[![Website](https://img.shields.io/badge/Website-coffin299.github.io-1c1917?style=for-the-badge)](https://coffin299.github.io/ProjectMOMOKA/)
 [![Invite PLANA](https://img.shields.io/badge/Invite%20PLANA-24/7%20Online-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/oauth2/authorize?client_id=1031673203774464160)
 
 </div>
@@ -26,7 +26,7 @@
 
 <div align="center">
 
-[🇯🇵 日本語詳細](docs/README_ja.md) · [🇺🇸 English docs](docs/README_en.md) · [Website](https://momoka-project.com/) · [FAQ](https://momoka-project.com/faq.html) · [Terms](https://momoka-project.com/terms.html) · [Privacy](https://momoka-project.com/privacy.html)
+[🇯🇵 日本語詳細](docs/README_ja.md) · [🇺🇸 English docs](docs/README_en.md) · [Website](https://coffin299.github.io/ProjectMOMOKA/) · [FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/) · [Terms](https://coffin299.github.io/ProjectMOMOKA/terms/) · [Privacy](https://coffin299.github.io/ProjectMOMOKA/privacy/)
 
 </div>
 
@@ -40,10 +40,10 @@
 1. **[Invite PLANA](https://discord.com/oauth2/authorize?client_id=1031673203774464160)**  
    **JA:** フル機能 · **EN:** full feature set
 2. **ARONA（任意）** — **JA:** PLANA の `/help` または `/invite` から追加 · **EN:** add via PLANA `/help` or `/invite`
-3. サーバーで `/help`、または [コマンド一覧](https://momoka-project.com/commands.html)  
-   **EN:** Run `/help` in your server, or see the [command list](https://momoka-project.com/commands.html)
+3. サーバーで `/help`、または [コマンド一覧](https://coffin299.github.io/ProjectMOMOKA/commands/)  
+   **EN:** Run `/help` in your server, or see the [command list](https://coffin299.github.io/ProjectMOMOKA/commands/)
 
-サポート/Support — [Discord](https://discord.gg/H79HKKqx3s) · DM [coffin299](https://discord.com/users/270446628622696449) · [FAQ](https://momoka-project.com/faq.html)  
+サポート/Support — [Discord](https://discord.gg/H79HKKqx3s) · DM [coffin299](https://discord.com/users/270446628622696449) · [FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/)  
 
 ---
 
@@ -67,7 +67,7 @@
 - **JA:** 複数モデル対応（OpenAI、Gemini、NVIDIA NIM、OpenRouter、Numes など） · **EN:** Multiple models (OpenAI, Gemini, NVIDIA NIM, OpenRouter, Numes, and more)
 - **JA:** 会話履歴、Web検索、画像理解（対応モデル） · **EN:** Conversation history, web search, and image understanding (supported models)
 
-![AI Chat](https://momoka-project.com/assets/images/conversation.png)
+![AI Chat](https://coffin299.github.io/ProjectMOMOKA/assets/images/conversation.png)
 
 *JA: メンションで開始、リプライで継続 — マルチモデルでサーバー内に返信します。*  
 *EN: Mention to start, then reply to keep going — multi-model replies in your server.*
@@ -82,7 +82,7 @@
 - YouTube / Spotify / ニコニコ動画 / その他 yt-dlp 対応ソース  
   **EN:** YouTube, Spotify, NicoNico, and other yt-dlp sources
 
-![Music Playback](https://momoka-project.com/assets/images/playmusic.png)
+![Music Playback](https://coffin299.github.io/ProjectMOMOKA/assets/images/playmusic.png)
 
 *JA: ボイスチャンネルでの音楽再生 — キュー・ループ・シャッフル対応。*  
 *EN: Play music in a voice channel — queue, loop, and shuffle supported.*
@@ -101,7 +101,7 @@
 - `/download_video` — **JA:** URL または検索語。フォーマット選択（Components V2）後に共有 · **EN:** URL or search; pick a format (Components V2), then share
 - `/download_audio` — **JA:** 音声のみ（mp3 / m4a / opus / flac / wav） · **EN:** audio only (mp3 / m4a / opus / flac / wav)
 
-![Media Downloader](https://momoka-project.com/assets/images/media_downloader.png)
+![Media Downloader](https://coffin299.github.io/ProjectMOMOKA/assets/images/media_downloader.png)
 
 *`/download_video` / `/download_audio` — JA: フォーマット選択後、Tunnel 一時リンクで共有（約 10 分で失効）。 / EN: format picker, then share via Tunnel temporary link (~10 min expiry).*
 
@@ -122,9 +122,9 @@
 
 | | |
 |---|---|
-| Website | https://momoka-project.com/ |
-| FAQ / Troubleshooting | https://momoka-project.com/faq.html · https://momoka-project.com/troubleshooting.html |
-| Terms / Privacy | https://momoka-project.com/terms.html · https://momoka-project.com/privacy.html |
+| Website | https://coffin299.github.io/ProjectMOMOKA/ |
+| FAQ / Troubleshooting | https://coffin299.github.io/ProjectMOMOKA/faq/ · https://coffin299.github.io/ProjectMOMOKA/troubleshooting/ |
+| Terms / Privacy | https://coffin299.github.io/ProjectMOMOKA/terms/ · https://coffin299.github.io/ProjectMOMOKA/privacy/ |
 | Detailed setup (self-host) | [🇯🇵](docs/README_ja.md) · [🇺🇸](docs/README_en.md) |
 | License | **AGPL-3.0** — Style-Bert-VITS2: AGPL/LGPL (`NOTICE`) |
 
@@ -132,7 +132,7 @@
 
 <div align="center">
 
-**MOMOKA** · [momoka-project.com](https://momoka-project.com/)
+**MOMOKA** · [coffin299.github.io/ProjectMOMOKA](https://coffin299.github.io/ProjectMOMOKA/)
 
 &copy; 2026 prjMOMOKA · Dev by [coffin299](https://discord.com/users/270446628622696449) &amp; [zer0latency (Autmn134F)](https://discord.com/users/583206903442571264)
 

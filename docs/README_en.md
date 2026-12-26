@@ -1,6 +1,6 @@
 # 📚 MOMOKA Detailed Documentation (English)
 
-> **If you only want to use the hosted bots**, start at the [website](https://momoka-project.com/) ([FAQ](https://momoka-project.com/faq.html) / [Troubleshooting](https://momoka-project.com/troubleshooting.html)).  
+> **If you only want to use the hosted bots**, start at the [website](https://coffin299.github.io/ProjectMOMOKA/) ([FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/) / [Troubleshooting](https://coffin299.github.io/ProjectMOMOKA/troubleshooting/)).  
 > This document is mainly for **self-hosting and developers**.  
 > Listing copy: [App Directory](bot_listing_discord.md) · [top.gg](bot_listing_topgg.md) ([index](bot_listing.md))
 
@@ -332,13 +332,13 @@ llm:
       base_url: https://openrouter.ai/api/v1
       api_key1: YOUR_OPENROUTER_KEY
       # optional (ranking / app identity)
-      http_referer: https://momoka-project.com
+      http_referer: https://coffin299.github.io/ProjectMOMOKA
       x_title: Project MOMOKA
     # Numes example: model: "numes/deepseek/deepseek-chat-v3.1"
     numes:
       base_url: https://api.numes.ai/api/v1
       api_key1: YOUR_NUMES_KEY
-      http_referer: https://momoka-project.com
+      http_referer: https://coffin299.github.io/ProjectMOMOKA
       x_title: Project MOMOKA
 ```
 

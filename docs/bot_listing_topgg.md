@@ -9,7 +9,7 @@ Listing target: **PLANA** (hosted).
 | Short Description | 140 characters | Search / card blurb |
 | Long Description | Markdown | Full page below (with images) |
 
-**Image base (GitHub Pages):** `https://momoka-project.com/assets/images/`
+**Image base (GitHub Pages):** `https://coffin299.github.io/ProjectMOMOKA/assets/images/`
 
 | Feature | File |
 |---------|------|
@@ -25,13 +25,13 @@ Also see: [bot_listing_discord.md](bot_listing_discord.md) (Discord App Director
 
 ## Official links
 
-- Website: https://momoka-project.com/
+- Website: https://coffin299.github.io/ProjectMOMOKA/
 - Invite: https://discord.com/oauth2/authorize?client_id=1031673203774464160&permissions=36826112&scope=bot%20applications.commands
 - Support Discord: https://discord.gg/H79HKKqx3s
-- Commands: https://momoka-project.com/commands.html
-- FAQ: https://momoka-project.com/faq.html
-- Terms: https://momoka-project.com/terms.html
-- Privacy: https://momoka-project.com/privacy.html
+- Commands: https://coffin299.github.io/ProjectMOMOKA/commands/
+- FAQ: https://coffin299.github.io/ProjectMOMOKA/faq/
+- Terms: https://coffin299.github.io/ProjectMOMOKA/terms/
+- Privacy: https://coffin299.github.io/ProjectMOMOKA/privacy/
 - Source: https://github.com/coffin299/ProjectMOMOKA
 
 ---
@@ -68,7 +68,7 @@ Mention `@PLANA` to start a conversation, then keep chatting with replies.
 - Multiple models (OpenAI, Gemini, NVIDIA NIM, OpenRouter, Numes, and more)
 - Conversation history, web search, and image understanding (supported models)
 
-![AI Chat](https://momoka-project.com/assets/images/conversation.png)
+![AI Chat](https://coffin299.github.io/ProjectMOMOKA/assets/images/conversation.png)
 
 *Mention PLANA to start, then reply to keep the conversation going — multi-model replies in your server.*
 
@@ -80,7 +80,7 @@ Play audio in voice channels with queue, loop, shuffle, and more.
 
 - YouTube, Spotify, NicoNico, and other yt-dlp sources
 
-![Music Playback](https://momoka-project.com/assets/images/playmusic.png)
+![Music Playback](https://coffin299.github.io/ProjectMOMOKA/assets/images/playmusic.png)
 
 *Play music in a voice channel — queue, loop, and shuffle supported.*
 
@@ -93,7 +93,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 - `/download_video` — URL or search; pick a format (Components V2), then share
 - `/download_audio` — audio only (mp3 / m4a / opus / flac / wav)
 
-![Media Downloader](https://momoka-project.com/assets/images/media_downloader.png)
+![Media Downloader](https://coffin299.github.io/ProjectMOMOKA/assets/images/media_downloader.png)
 
 *`/download_video` / `/download_audio` — format picker, then share via Tunnel (~10 min).*
 
@@ -112,11 +112,11 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 ## Get started
 
 1. [Invite PLANA](https://discord.com/oauth2/authorize?client_id=1031673203774464160&permissions=36826112&scope=bot%20applications.commands)
-2. Run `/help` in your server, or see the [command list](https://momoka-project.com/commands.html)
+2. Run `/help` in your server, or see the [command list](https://coffin299.github.io/ProjectMOMOKA/commands/)
 
-**Website:** [momoka-project.com](https://momoka-project.com/)  
-**Support:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://momoka-project.com/faq.html)  
-**Legal:** [Terms](https://momoka-project.com/terms.html) · [Privacy](https://momoka-project.com/privacy.html)
+**Website:** [coffin299.github.io/ProjectMOMOKA](https://coffin299.github.io/ProjectMOMOKA/)  
+**Support:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/)  
+**Legal:** [Terms](https://coffin299.github.io/ProjectMOMOKA/terms/) · [Privacy](https://coffin299.github.io/ProjectMOMOKA/privacy/)
 ```
 
 ---
@@ -139,7 +139,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 - 複数モデル対応（OpenAI、Gemini、NVIDIA NIM、OpenRouter、Numes など）
 - 会話履歴、Web検索、画像理解（対応モデル）
 
-![AI対話](https://momoka-project.com/assets/images/conversation.png)
+![AI対話](https://coffin299.github.io/ProjectMOMOKA/assets/images/conversation.png)
 
 *メンションで開始、リプライで継続 — マルチモデルでサーバー内に返信します。*
 
@@ -151,7 +151,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 
 - YouTube / Spotify / ニコニコ動画 / その他 yt-dlp 対応ソース
 
-![音楽再生](https://momoka-project.com/assets/images/playmusic.png)
+![音楽再生](https://coffin299.github.io/ProjectMOMOKA/assets/images/playmusic.png)
 
 *ボイスチャンネルでの音楽再生 — キュー・ループ・シャッフル対応。*
 
@@ -164,7 +164,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 - `/download_video` — URL または検索語。フォーマット選択（Components V2）後に共有
 - `/download_audio` — 音声のみ（mp3 / m4a / opus / flac / wav）
 
-![メディアダウンローダー](https://momoka-project.com/assets/images/media_downloader.png)
+![メディアダウンローダー](https://coffin299.github.io/ProjectMOMOKA/assets/images/media_downloader.png)
 
 *`/download_video` / `/download_audio` — フォーマット選択後、Tunnel 経由で共有（約 10 分）。*
 
@@ -183,9 +183,9 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 ## はじめに
 
 1. [PLANA を招待](https://discord.com/oauth2/authorize?client_id=1031673203774464160&permissions=36826112&scope=bot%20applications.commands)
-2. サーバーで `/help`、または [コマンド一覧](https://momoka-project.com/commands.html)
+2. サーバーで `/help`、または [コマンド一覧](https://coffin299.github.io/ProjectMOMOKA/commands/)
 
-**公式サイト:** [momoka-project.com](https://momoka-project.com/)  
-**サポート:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://momoka-project.com/faq.html)  
-**法務:** [利用規約](https://momoka-project.com/terms.html) · [プライバシー](https://momoka-project.com/privacy.html)
+**公式サイト:** [coffin299.github.io/ProjectMOMOKA](https://coffin299.github.io/ProjectMOMOKA/)  
+**サポート:** [Discord](https://discord.gg/H79HKKqx3s) · [FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/)  
+**法務:** [利用規約](https://coffin299.github.io/ProjectMOMOKA/terms/) · [プライバシー](https://coffin299.github.io/ProjectMOMOKA/privacy/)
 ```

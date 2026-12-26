@@ -1,6 +1,6 @@
 # 📚 MOMOKA 詳細ドキュメント（日本語）
 
-> **公開ボットを使うだけなら** [公式サイト](https://momoka-project.com/)（[FAQ](https://momoka-project.com/faq.html) / [Troubleshooting](https://momoka-project.com/troubleshooting.html)）を先に見てください。  
+> **公開ボットを使うだけなら** [公式サイト](https://coffin299.github.io/ProjectMOMOKA/)（[FAQ](https://coffin299.github.io/ProjectMOMOKA/faq/) / [Troubleshooting](https://coffin299.github.io/ProjectMOMOKA/troubleshooting/)）を先に見てください。  
 > このドキュメントは主に **セルフホスト・開発者向け** です。  
 > 掲載文: [App Directory](bot_listing_discord.md) · [top.gg](bot_listing_topgg.md)（[一覧](bot_listing.md)）
 
@@ -336,13 +336,13 @@ llm:
       base_url: https://openrouter.ai/api/v1
       api_key1: YOUR_OPENROUTER_KEY
       # 任意（ランキング用）
-      http_referer: https://momoka-project.com
+      http_referer: https://coffin299.github.io/ProjectMOMOKA
       x_title: Project MOMOKA
     # Numes 利用例: model: "numes/deepseek/deepseek-chat-v3.1"
     numes:
       base_url: https://api.numes.ai/api/v1
       api_key1: YOUR_NUMES_KEY
-      http_referer: https://momoka-project.com
+      http_referer: https://coffin299.github.io/ProjectMOMOKA
       x_title: Project MOMOKA
 ```
 
