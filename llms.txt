@@ -1,6 +1,6 @@
 # MOMOKA
 
-> MOMOKA is a free multi-functional Discord bot project. Users invite two bots: **PLANA** (primary) and **ARONA** (companion). Official site: https://momoka-project.com/
+> MOMOKA is a free multi-functional Discord bot project. Users invite two bots: **PLANA** (primary) and **ARONA** (companion). Official site: https://coffin299.github.io/ProjectMOMOKA/
 
 MOMOKA is the project name. PLANA and ARONA run in one process. Japanese takes priority if Japanese and English site copy differ.
 
@@ -8,7 +8,7 @@ MOMOKA is the project name. PLANA and ARONA run in one process. Japanese takes p
 
 - Product: MOMOKA (Discord bots PLANA + ARONA)
 - Cost: Free to invite and use (hosted by the operator)
-- Official site: https://momoka-project.com/
+- Official site: https://coffin299.github.io/ProjectMOMOKA/
 - Support Discord: https://discord.gg/H79HKKqx3s
 - Operator contact (DM): https://discord.com/users/270446628622696449 (display name: coffin299)
 - Source code: https://github.com/coffin299/ProjectMOMOKA
@@ -37,20 +37,20 @@ MOMOKA is the project name. PLANA and ARONA run in one process. Japanese takes p
 
 - If the bot is offline: often the operator’s PC is updating unnoticed — wait a while, then retry. Contact support only if it stays offline long.
 - If something does not work: check Discord channel/bot **permissions** first, or re-invite with the official invite link.
-- If AI says tool processing was too complex: it hit the search/tool round-trip limit; current builds try a final answer from results already gathered. See https://momoka-project.com/troubleshooting/.
+- If AI says tool processing was too complex: it hit the search/tool round-trip limit; current builds try a final answer from results already gathered. See https://coffin299.github.io/ProjectMOMOKA/troubleshooting/.
 - Prefer in-server `/help` for the latest command list over static docs.
 - Components V2 / Modal UI language: app locale → guild `preferred_locale` → English (music Now Playing excluded).
 
 ## Docs
 
-- Feature overview (diagrams): https://momoka-project.com/overview/
-- FAQ: https://momoka-project.com/faq/
-- Troubleshooting: https://momoka-project.com/troubleshooting/
-- Commands: https://momoka-project.com/commands/
-- Terms: https://momoka-project.com/terms/
-- Privacy: https://momoka-project.com/privacy/
+- Feature overview (diagrams): https://coffin299.github.io/ProjectMOMOKA/overview/
+- FAQ: https://coffin299.github.io/ProjectMOMOKA/faq/
+- Troubleshooting: https://coffin299.github.io/ProjectMOMOKA/troubleshooting/
+- Commands: https://coffin299.github.io/ProjectMOMOKA/commands/
+- Terms: https://coffin299.github.io/ProjectMOMOKA/terms/
+- Privacy: https://coffin299.github.io/ProjectMOMOKA/privacy/
 - DeepWiki: https://deepwiki.com/coffin299/ProjectMOMOKA
-- Full machine-readable summary: https://momoka-project.com/llms-full.txt
+- Full machine-readable summary: https://coffin299.github.io/ProjectMOMOKA/llms-full.txt
 
 ## Language
 

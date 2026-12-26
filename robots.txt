@@ -1,7 +1,7 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://momoka-project.com/sitemap.xml
+Sitemap: https://coffin299.github.io/ProjectMOMOKA/sitemap.xml
 
 # Traditional search
 User-agent: Googlebot

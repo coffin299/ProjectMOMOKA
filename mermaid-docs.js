@@ -1,6 +1,6 @@
 /**
  * Docs 向け Mermaid 描画 + 拡大縮小 / パン
- * 使い方: <script type="module" src="/mermaid-docs.js?v=..."></script>
+ * 使い方: <script type="module" src="/ProjectMOMOKA/mermaid-docs.js?v=..."></script>
  * 図は .docs-mermaid[data-mermaid-lang] 内の .mermaid に定義する
  */
 import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.6.0/dist/mermaid.esm.min.mjs";

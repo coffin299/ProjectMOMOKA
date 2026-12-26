@@ -1,7 +1,7 @@
 # MOMOKA — full summary for answer engines
 
 Last-updated: 2026-07-27
-Canonical: https://momoka-project.com/
+Canonical: https://coffin299.github.io/ProjectMOMOKA/
 Language-policy: Japanese preferred when JA/EN differ
 
 ## Definition
@@ -10,14 +10,14 @@ MOMOKA is an open-source, multi-functional Discord bot project operated as free 
 
 ## Authority / contact
 
-- Website: https://momoka-project.com/
+- Website: https://coffin299.github.io/ProjectMOMOKA/
 - GitHub: https://github.com/coffin299/ProjectMOMOKA
 - DeepWiki: https://deepwiki.com/coffin299/ProjectMOMOKA
 - Support server: https://discord.gg/H79HKKqx3s
 - Operator Discord profile: https://discord.com/users/270446628622696449 (coffin299)
-- Feature overview: https://momoka-project.com/overview/
-- Terms: https://momoka-project.com/terms/
-- Privacy: https://momoka-project.com/privacy/
+- Feature overview: https://coffin299.github.io/ProjectMOMOKA/overview/
+- Terms: https://coffin299.github.io/ProjectMOMOKA/terms/
+- Privacy: https://coffin299.github.io/ProjectMOMOKA/privacy/
 
 ## Invites
 
@@ -55,13 +55,13 @@ Source is public but heavy (Python 3.11, many optional ML stacks). The website r
 
 ## Privacy (short)
 
-Message content and IDs may be processed for features, logging, and third-party APIs (LLM providers, media platforms, Link Fix proxies, Cloudflare Tunnel for temporary downloads ~10 minutes served from the bot host, getloli page-view counter on the website, Google Analytics on the website). Conversation history is generally in-memory only. See https://momoka-project.com/privacy/
+Message content and IDs may be processed for features, logging, and third-party APIs (LLM providers, media platforms, Link Fix proxies, Cloudflare Tunnel for temporary downloads ~10 minutes served from the bot host, getloli page-view counter on the website, Google Analytics on the website). Conversation history is generally in-memory only. See https://coffin299.github.io/ProjectMOMOKA/privacy/
 
 ## Key pages
 
-- https://momoka-project.com/
-- https://momoka-project.com/overview/
-- https://momoka-project.com/faq/
-- https://momoka-project.com/troubleshooting/
-- https://momoka-project.com/commands/
-- https://momoka-project.com/llms.txt
+- https://coffin299.github.io/ProjectMOMOKA/
+- https://coffin299.github.io/ProjectMOMOKA/overview/
+- https://coffin299.github.io/ProjectMOMOKA/faq/
+- https://coffin299.github.io/ProjectMOMOKA/troubleshooting/
+- https://coffin299.github.io/ProjectMOMOKA/commands/
+- https://coffin299.github.io/ProjectMOMOKA/llms.txt
