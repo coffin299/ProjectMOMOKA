@@ -75,6 +75,39 @@ def _parse_twitch_channels(raw: str) -> tuple[str, ...]:
     return tuple(channels)
 
 
+def voice_channel_has_human(
+    channel: Optional[discord.abc.GuildChannel],
+    bot_user_id: Optional[int],
+) -> bool:
+    """VC に人間が残っているかを voice_states で判定する。
+
+    ``VoiceChannel.members`` は Members Intent 無効時に未キャッシュ利用者を落とすため使わない。
+    """
+    # チャンネルが無ければ人間なし
+    if channel is None:
+        return False
+    # voice_states が無いオブジェクトは判定不能なので安全側で人間あり扱い
+    voice_states = getattr(channel, "voice_states", None)
+    if not isinstance(voice_states, dict):
+        return True
+    # ギルド（メンバーキャッシュ参照用）
+    guild = getattr(channel, "guild", None)
+    # voice_states のユーザーを順に見る
+    for raw_user_id in voice_states:
+        # ID を整数へ揃える
+        user_id = int(raw_user_id)
+        # 自ボットは人間ではない
+        if bot_user_id is not None and user_id == int(bot_user_id):
+            continue
+        # キャッシュ上の Member。未キャッシュは人間として残す
+        member = guild.get_member(user_id) if guild is not None else None
+        # 未キャッシュ、またはボット以外なら人間がいる
+        if member is None or not getattr(member, "bot", False):
+            return True
+    # 人間は見つからなかった
+    return False
+
+
 class TTSCog(commands.Cog, name="tts_cog"):
     """
     TTS Cog - Style-Bert-VITS2対応
@@ -761,7 +794,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
         if before.channel != after.channel and member.id in self.twitch_user_channels:
             self._auto_join_wakeup.set()
         guild_settings = self._ensure_guild_speech_settings(guild.id)
-        voice_client = guild.voice_client
+        # 音楽側が握る接続も含めて、生きている VoiceClient を使う
+        voice_client = self._active_voice_client(guild) or guild.voice_client
 
         # 自動参加: 登録ユーザーがVCに入室したらBotも自動接続
         if member.id in guild_settings.get("auto_join_users", []) and not before.channel and after.channel:
@@ -797,7 +831,10 @@ class TTSCog(commands.Cog, name="tts_cog"):
         if (
             voice_client.channel is not None
             and before.channel == voice_client.channel
-            and not any(m for m in voice_client.channel.members if not m.bot)
+            and not voice_channel_has_human(
+                voice_client.channel,
+                self.bot.user.id if self.bot.user else None,
+            )
         ):
             # 音楽が占有中なら VC は維持し、読み上げ設定と TTS だけ消す
             if self._music_occupies_voice(guild.id):
@@ -1241,7 +1278,8 @@ class TTSCog(commands.Cog, name="tts_cog"):
         if speaker is None:
             def get_voice_client():
                 guild = self.bot.get_guild(guild_id)
-                return guild.voice_client if guild is not None else None
+                # 音楽ミキサー側の接続も拾い、読み上げキューが誤って捨てられないようにする
+                return self._active_voice_client(guild) if guild is not None else None
             speaker = TwitchGuildSpeaker(
                 guild_id, get_voice_client,
                 lambda text: self._speak_twitch_text(guild_id, text),
@@ -1306,9 +1344,14 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     async def _speak_twitch_text(self, guild_id: int, text: str) -> None:
         guild = self.bot.get_guild(guild_id)
-        if guild is None or guild.voice_client is None or not guild.voice_client.is_connected():
+        voice = self._active_voice_client(guild) if guild is not None else None
+        if (
+            guild is None
+            or voice is None
+            or not voice.is_connected()
+            or voice.channel is None
+        ):
             return
-        voice = guild.voice_client
         channel_settings = self._get_channel_settings(voice.channel.id)
         guild_settings = self._get_guild_speech_settings(guild_id)
         loop = asyncio.get_running_loop()
@@ -1346,6 +1389,11 @@ class TTSCog(commands.Cog, name="tts_cog"):
                 raise
             except Exception:
                 logging.getLogger(__name__).exception("Twitch auto-join check failed")
+            # 読み上げセッション中に IRC タスクが死んでいたら張り直す
+            try:
+                await self._refresh_twitch_routes()
+            except Exception:
+                logging.getLogger(__name__).exception("Twitch IRC watchdog failed")
             try:
                 await asyncio.wait_for(self._auto_join_wakeup.wait(), timeout=15)
             except asyncio.TimeoutError:
@@ -1687,9 +1735,9 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     async def _handle_say_logic(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """TTS音声の再生を制御するメインロジック。音楽再生中はミキサーでオーバーレイする。"""
-        voice_client = guild.voice_client
+        voice_client = self._active_voice_client(guild)
         # ボイス接続がなければ再生不可
-        if not voice_client:
+        if not voice_client or not voice_client.is_connected():
             # defer 済みのインタラクションが放置されないようエラーを返す
             if interaction:
                 await interaction.followup.send(
@@ -1799,11 +1847,12 @@ class TTSCog(commands.Cog, name="tts_cog"):
             if added:
                 return True
             # 音楽終了とTTS生成が競合した場合は、生成済み音声を直接再生へ引き継ぐ。
+            fallback_client = self._active_voice_client(guild)
             if (
-                guild.voice_client
-                and guild.voice_client.is_connected()
-                and not guild.voice_client.is_playing()
-                and not guild.voice_client.is_paused()
+                fallback_client
+                and fallback_client.is_connected()
+                and not fallback_client.is_playing()
+                and not fallback_client.is_paused()
             ):
                 # The rejected mixer source never played. Close it without firing the
                 # completion hook; the direct fallback owns that hook from here.
@@ -1831,7 +1880,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     async def _play_tts_directly(self, guild: discord.Guild, text: str, model_id: int, style: str, style_weight: float, speed: float, volume: float, interaction: Optional[discord.Interaction] = None, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """TTS音声をvoice_clientから直接再生する（音楽非再生時）"""
-        voice_client = guild.voice_client
+        voice_client = self._active_voice_client(guild)
         # ボイス接続状態を確認
         if not voice_client or not voice_client.is_connected():
             # defer 済みのインタラクションが放置されないようエラーを返す
@@ -1866,7 +1915,7 @@ class TTSCog(commands.Cog, name="tts_cog"):
 
     def _play_tts_audio_data(self, guild: discord.Guild, text: str, wav_data: bytes, volume: float, on_completed: Optional[Callable[[], None]] = None) -> bool:
         """Play already-generated WAV data directly without synthesizing it again."""
-        voice_client = guild.voice_client
+        voice_client = self._active_voice_client(guild)
         if (
             not voice_client
             or not voice_client.is_connected()

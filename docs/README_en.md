@@ -90,6 +90,8 @@ Integrated [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) (ve
 
 English words are converted to katakana with [kanalizer](https://github.com/VOICEVOX/kanalizer) before synthesis (single letters / all-caps stay letter-by-letter). Applied in the TTS worker after the user dictionary.
 
+Twitch chat read-aloud uses `/tts_setting` to link a Discord user to Twitch channels. When a linked user is in VC and a linked channel is live, the bot auto-joins and reads chat. Occupancy checks use `voice_states`, so the bot stays even when Members Intent is off and a human is uncached. The monitor loop reconnects Twitch IRC after drops.
+
 ### 5. Game Trackers (PLANA only)
 
 Rainbow Six Siege / VALORANT stats.
@@ -398,7 +400,9 @@ Music messages are sent `@silent` (suppress notifications) by default.
 | Command | Description |
 |---------|-------------|
 | `/say <text>` | Speak text |
-| `/tts join` | Join VC and enable read-aloud for the command channel until leave (shares music mixer) |
+| `/tts join` | Join VC and enable read-aloud for the command channel until leave (shares music mixer). Also starts Twitch chat read-aloud when linked |
+| `/tts_setting` | Link a Discord user to Twitch channels |
+| `/tts autojoin` `/tts stop` `/tts leave` `/tts status` `/tts skip` | Twitch read-aloud auto-join, stop, status, and skip |
 | `/speech enable` `/speech disable` | Enable / disable channel read-aloud |
 | `/tts volume` | TTS volume |
 | `/tts-help` | TTS help |
@@ -541,6 +545,14 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 8. `Voice WS timeout; reconnecting in …` (WARN) is a transient discord.py voice WS disconnect with auto-reconnect; ignore if playback resumes. If it loops, check the network
 9. Ensure the bot is not server-muted and has Speak permission (server deafen alone should not block playback)
 10. If `Playback error: name 'stream_url' is not defined` appears, confirm `MusicAudioSource` init checks the constructor `source` argument for a local cache file
+
+### Twitch chat read-aloud does not start or stops immediately
+
+1. Confirm `/tts_setting` has linked the Discord user to the Twitch channel
+2. Confirm the linked user is in VC and the channel is live (`/tts autojoin` OFF disables auto-join)
+3. Check `/tts status` for the session and queue size
+4. Look for `Twitch IRC` / `Could not query Twitch live status` in logs. IRC reconnects automatically after drops
+5. After a bot restart, a live linked user still in VC should be rejoined within about 15 seconds
 
 ### Image generation fails
 

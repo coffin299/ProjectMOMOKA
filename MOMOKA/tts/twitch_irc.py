@@ -18,7 +18,13 @@ _PORT = 6697
 _MAX_BACKOFF = 60.0
 _JOIN_INTERVAL = 0.6
 _READ_TIMEOUT = 420.0
+_LOGIN_TIMEOUT = 20.0
 _TAG_ESCAPES = {":": ";", "s": " ", "\\": "\\", "r": "\r", "n": "\n"}
+_LOGIN_FAIL_MARKERS = (
+    "login authentication failed",
+    "improperly formatted auth",
+    "login unsuccessful",
+)
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,11 @@ def parse_irc_line(line: str) -> tuple[dict[str, str], str, str, list[str]]:
     return tags, prefix, command, params
 
 
+def _notice_is_login_failure(params: list[str]) -> bool:
+    text = " ".join(params).lower()
+    return any(marker in text for marker in _LOGIN_FAIL_MARKERS)
+
+
 class TwitchChatClient:
     """Receive selected chat rooms on one TLS IRC connection."""
 
@@ -80,7 +91,8 @@ class TwitchChatClient:
                 backoff = 1.0
             except asyncio.CancelledError:
                 raise
-            except (OSError, asyncio.IncompleteReadError, TimeoutError) as exc:
+            except Exception as exc:  # noqa: BLE001
+                # 想定外例外でもタスクを死なせず、次の監視周期で復帰できるようにする
                 logger.warning("Twitch IRC disconnected: %s; retrying in %.0fs", exc, backoff)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, _MAX_BACKOFF)
@@ -99,8 +111,10 @@ class TwitchChatClient:
             send("PASS SCHMOOPIIE")
             send(f"NICK justinfan{random.randint(10000, 99999)}")
             await writer.drain()
+            # 001 Welcome を待ってから JOIN し、未ログイン JOIN 落ちを防ぐ
+            await self._wait_for_login(reader, send, writer)
             join_task = asyncio.create_task(self._join_all(send, writer))
-            await self._read_loop(reader, send, writer)
+            await self._read_loop(reader, send, writer, join_task)
         finally:
             if join_task is not None:
                 join_task.cancel()
@@ -111,6 +125,24 @@ class TwitchChatClient:
             except OSError:
                 pass
 
+    async def _wait_for_login(self, reader, send, writer: asyncio.StreamWriter) -> None:
+        while True:
+            raw = await asyncio.wait_for(reader.readline(), _LOGIN_TIMEOUT)
+            if not raw:
+                raise ConnectionError("Twitch IRC closed the connection during login")
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            tags, prefix, command, params = parse_irc_line(line)
+            if command == "PING":
+                send(f"PONG :{params[-1] if params else 'tmi.twitch.tv'}")
+                await writer.drain()
+            elif command == "NOTICE" and _notice_is_login_failure(params):
+                raise ConnectionError(f"Twitch IRC login failed: {' '.join(params)}")
+            elif command == "001":
+                logger.info("Twitch IRC login succeeded")
+                return
+            elif command == "RECONNECT":
+                raise ConnectionError("Twitch IRC requested a reconnect during login")
+
     async def _join_all(self, send, writer: asyncio.StreamWriter) -> None:
         for channel in self._channels:
             send(f"JOIN #{channel}")
@@ -118,8 +150,18 @@ class TwitchChatClient:
             logger.info("Joined Twitch #%s", channel)
             await asyncio.sleep(_JOIN_INTERVAL)
 
-    async def _read_loop(self, reader, send, writer: asyncio.StreamWriter) -> None:
+    async def _read_loop(
+        self,
+        reader,
+        send,
+        writer: asyncio.StreamWriter,
+        join_task: asyncio.Task,
+    ) -> None:
         while True:
+            if join_task.done() and not join_task.cancelled():
+                join_error = join_task.exception()
+                if join_error is not None:
+                    raise ConnectionError(f"Twitch IRC join failed: {join_error}") from join_error
             raw = await asyncio.wait_for(reader.readline(), _READ_TIMEOUT)
             if not raw:
                 raise ConnectionError("Twitch IRC closed the connection")
@@ -131,6 +173,8 @@ class TwitchChatClient:
             elif command == "RECONNECT":
                 logger.info("Twitch IRC requested a reconnect")
                 return
+            elif command == "NOTICE":
+                logger.info("Twitch IRC notice: %s", " ".join(params)[:200])
             elif command == "PRIVMSG" and len(params) >= 2:
                 self._dispatch(tags, prefix, params)
 

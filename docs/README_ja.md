@@ -90,6 +90,8 @@ ARONA に画像生成を頼むと、PLANA への誘導メッセージが返り�
 
 英単語は合成前に [kanalizer](https://github.com/VOICEVOX/kanalizer) でカタカナ読みへ置換します（略語・1文字はアルファベット読み）。ユーザー辞書の置換のあとにワーカー側で適用されます。
 
+Twitch コメント読み上げは `/tts_setting` で Discord ユーザーと Twitch チャンネルを連携します。連携ユーザーが VC にいて対象チャンネルが配信中なら自動参加し、チャットを読み上げます。VC の在室判定は `voice_states` を使い、Members Intent が無効でも未キャッシュの利用者がいる間は退出しません。IRC 切断時は監視ループが再接続します。
+
 ### 5. ゲーム統計追跡（PLANA 専用）
 
 Rainbow Six Siege / VALORANT の統計表示。
@@ -430,7 +432,9 @@ Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル
 | コマンド | 説明 |
 |---------|------|
 | `/say <テキスト>` | 読み上げ |
-| `/tts join` | VC 参加＋実行チャンネルの読み上げを退出まで有効化（音楽再生中は同じミキサー） |
+| `/tts join` | VC 参加＋実行チャンネルの読み上げを退出まで有効化（音楽再生中は同じミキサー）。連携済みなら Twitch コメント読み上げも開始 |
+| `/tts_setting` | Discord ユーザーと Twitch チャンネルを連携 |
+| `/tts autojoin` `/tts stop` `/tts leave` `/tts status` `/tts skip` | Twitch 読み上げの自動参加・停止・状態・スキップ |
 | `/speech enable` `/speech disable` | チャンネル読み上げの有効／無効 |
 | `/tts volume` | TTS 音量 |
 | `/tts-help` | TTS ヘルプ |
@@ -574,6 +578,14 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 8. `Voice WS timeout; reconnecting in …`（WARN）は discord.py の一時切断＋自動再接続。再接続後に再生が戻れば問題なし。ループする場合はネットワークを確認
 9. Bot がサーバーミュート（マイクミュート）されていないか、Speak 権限があるかを確認（deafen＝スピーカーミュートは再生に影響しない）
 10. `Playback error: name 'stream_url' is not defined` が出る場合は、`MusicAudioSource` 初期化でローカルキャッシュ判定が未定義名を見ていないか確認する
+
+### Twitch コメント読み上げが始まらない / すぐ止まる
+
+1. `/tts_setting` で Discord ユーザーと Twitch チャンネルが連携済みか確認する
+2. 連携ユーザーが VC に入り、対象チャンネルが配信中かを確認する（`/tts autojoin` が OFF なら自動参加しない）
+3. `/tts status` で読み上げセッションと待機件数を確認する
+4. ログに `Twitch IRC` / `Could not query Twitch live status` が出ていないか確認する。IRC は切断後に自動再接続する
+5. ボット再起動後も VC に人が残っていれば、配信中なら最大約 15 秒で再参加する
 
 ### 画像生成ができない
 
