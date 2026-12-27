@@ -1,0 +1,29 @@
+# Discord Bot HTTP ヘルスチェック（UptimeRobot 等）
+# 実行時は configs/health_check_config.yaml を編集する
+# PLANA と ARONA は同一プロセスなので、ポートは必ず分ける
+
+health_check:
+  # false なら両 Bot とも HTTP サーバを起動しない（Bot 別 enabled より優先）
+  enabled: true
+  # 待受アドレス。外部監視するなら 0.0.0.0
+  host: 0.0.0.0
+  # 公開監視 URL 用ホスト名（スキーム無し）。空なら GUI / 起動通知はローカル URL のみ
+  public_host: ''
+  # public_host から組み立てる URL のスキーム（http または https）
+  public_scheme: http
+  # プライマリ Bot
+  plana:
+    # false なら PLANA の HTTP だけ止める
+    enabled: true
+    # 未設定なら共通 host を使う
+    host: 0.0.0.0
+    # UptimeRobot 向け既定ポート
+    port: 8080
+    # リバースプロキシ等の完全 URL。空なら public_host + port から組み立てる
+    public_url: ''
+  # コンパニオン Bot
+  arona:
+    enabled: true
+    host: 0.0.0.0
+    port: 8081
+    public_url: ''

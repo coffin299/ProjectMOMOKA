@@ -493,7 +493,7 @@ def create_host_gui_app(
 
     @router.get("/snapshot")
     def get_snapshot(_: None = Depends(require_token)) -> Dict[str, Any]:
-        """status / vc / guilds / llm を 1 回で返す。"""
+        """status / vc / guilds / llm / health を 1 回で返す。"""
         # GUI ポーリング用の単一路線
         return build_snapshot_payload()
 

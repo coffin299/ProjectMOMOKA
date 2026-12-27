@@ -464,6 +464,19 @@ def build_status_payload() -> Dict[str, Any]:
         }
 
 
+def _get_health_snapshot_unlocked() -> Dict[str, Any]:
+    """Bot ループ上でヘルスチェック一覧を取る（内部用）。"""
+    try:
+        # 循環 import 回避
+        from MOMOKA.utilities.health_check import collect_health_snapshot
+
+        # 登録 Bot の状態を返す
+        return collect_health_snapshot()
+    except Exception:
+        # GUI 全体を落とさない
+        return {"items": []}
+
+
 def _build_snapshot_unlocked() -> Dict[str, Any]:
     """Bot ループ上で GUI 用スナップショットを一括構築する（内部用）。"""
     # status + 一覧を同一瞬間で取る
@@ -472,6 +485,7 @@ def _build_snapshot_unlocked() -> Dict[str, Any]:
         "vc": {"items": _get_active_vc_snapshots_unlocked()},
         "guilds": {"items": _get_guild_list_unlocked()},
         "llm": {"average_seconds": _get_llm_average_seconds_unlocked()},
+        "health": _get_health_snapshot_unlocked(),
     }
 
 
@@ -487,6 +501,7 @@ def build_snapshot_payload() -> Dict[str, Any]:
             "vc": {"items": []},
             "guilds": {"items": []},
             "llm": {"average_seconds": None},
+            "health": {"items": []},
         }
 
 

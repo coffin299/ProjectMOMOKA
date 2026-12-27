@@ -131,7 +131,8 @@ body > div {
 }
 
 .content-slot > .main,
-.content-slot > .ops-grid {
+.content-slot > .ops-grid,
+.content-slot > .status-grid {
   flex: 1;
   min-height: 0;
 }

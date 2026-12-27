@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import socket
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import patch
+from typing import Any, Optional
 
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -23,7 +21,9 @@ from MOMOKA.utilities.health_check import (  # noqa: E402
     HealthCheckServer,
     attach_health_state,
     create_health_app,
+    describe_health_item,
     load_health_check_config,
+    notify_health_startup,
     start_health_servers,
     stop_health_servers,
 )
@@ -36,6 +36,7 @@ def _make_bot(
     ready: bool = False,
     closed: bool = False,
     ws: Any = "unset",
+    config: Optional[dict] = None,
 ) -> SimpleNamespace:
     """ヘルス判定用の最小 Bot モックを作る。"""
     # フラグを持つ入れ物
@@ -56,6 +57,7 @@ def _make_bot(
         is_ready=is_ready,
         is_closed=is_closed,
         _flags=flags,
+        config=config or {},
     )
     # ws 未指定なら属性自体を付けない（テスト用）
     if ws != "unset":
@@ -78,44 +80,75 @@ def _mark_healthy(bot: SimpleNamespace) -> None:
 
 class HealthCheckConfigTests(unittest.TestCase):
     def test_default_ports_differ_for_plana_and_arona(self) -> None:
-        # 環境変数なしで既定ポートが分かれること
-        with patch.dict(os.environ, {}, clear=False):
-            # 対象キーを消す
-            for key in (
-                "HEALTH_CHECK_ENABLED",
-                "HEALTH_CHECK_HOST",
-                "HEALTH_CHECK_PORT",
-                "PLANA_HEALTH_CHECK_PORT",
-                "ARONA_HEALTH_CHECK_PORT",
-            ):
-                os.environ.pop(key, None)
-            plana = load_health_check_config(_make_bot(bot_id="plana"))
-            arona = load_health_check_config(
-                _make_bot(bot_id="arona", display_name="ARONA")
-            )
+        # YAML 未設定でも既定ポートが分かれること
+        plana = load_health_check_config(_make_bot(bot_id="plana"))
+        arona = load_health_check_config(
+            _make_bot(bot_id="arona", display_name="ARONA")
+        )
         self.assertTrue(plana.enabled)
         self.assertEqual(plana.host, "0.0.0.0")
         self.assertEqual(plana.port, 8080)
         self.assertEqual(arona.port, 8081)
         self.assertNotEqual(plana.port, arona.port)
 
-    def test_shared_port_env_applies_only_to_plana(self) -> None:
-        # 共通 PORT を ARONA が拾うと同一プロセスで衝突する
-        env = {"HEALTH_CHECK_PORT": "18080"}
-        with patch.dict(os.environ, env, clear=False):
-            os.environ.pop("PLANA_HEALTH_CHECK_PORT", None)
-            os.environ.pop("ARONA_HEALTH_CHECK_PORT", None)
-            plana = load_health_check_config(_make_bot(bot_id="plana"))
-            arona = load_health_check_config(
-                _make_bot(bot_id="arona", display_name="ARONA")
-            )
+    def test_yaml_ports_are_per_bot(self) -> None:
+        cfg = {
+            "health_check": {
+                "plana": {"port": 18080},
+                "arona": {"port": 18081},
+            }
+        }
+        plana = load_health_check_config(_make_bot(bot_id="plana", config=cfg))
+        arona = load_health_check_config(
+            _make_bot(bot_id="arona", display_name="ARONA", config=cfg)
+        )
         self.assertEqual(plana.port, 18080)
-        self.assertEqual(arona.port, 8081)
+        self.assertEqual(arona.port, 18081)
 
     def test_disabled_flag(self) -> None:
-        with patch.dict(os.environ, {"HEALTH_CHECK_ENABLED": "false"}, clear=False):
-            cfg = load_health_check_config(_make_bot())
+        cfg = load_health_check_config(
+            _make_bot(config={"health_check": {"enabled": False}})
+        )
         self.assertFalse(cfg.enabled)
+
+    def test_public_host_builds_monitor_urls(self) -> None:
+        cfg = {
+            "health_check": {
+                "public_host": "monitor.example.com",
+                "public_scheme": "https",
+            }
+        }
+        plana = load_health_check_config(_make_bot(bot_id="plana", config=cfg))
+        arona = load_health_check_config(
+            _make_bot(bot_id="arona", display_name="ARONA", config=cfg)
+        )
+        self.assertEqual(plana.public_url, "https://monitor.example.com:8080/health")
+        self.assertEqual(arona.public_url, "https://monitor.example.com:8081/health")
+        self.assertEqual(plana.local_url, "http://127.0.0.1:8080/health")
+
+
+class HealthCheckNotifyTests(unittest.TestCase):
+    def test_startup_notify_logs_url_once(self) -> None:
+        bot = _make_bot()
+        _mark_healthy(bot)
+        with self.assertLogs("MOMOKA.utilities.health_check", level="INFO") as captured:
+            notify_health_startup(bot)
+            notify_health_startup(bot)
+        url_logs = [line for line in captured.output if "health check URL" in line]
+        self.assertEqual(len(url_logs), 1)
+        self.assertIn("http://127.0.0.1:", url_logs[0])
+
+    def test_describe_health_item_ok_when_ready(self) -> None:
+        bot = _make_bot()
+        _mark_healthy(bot)
+        bot.health_server = SimpleNamespace(
+            running=True,
+            config=load_health_check_config(bot),
+        )
+        item = describe_health_item(bot)
+        self.assertEqual(item["status"], "ok")
+        self.assertEqual(item["http_status"], 200)
+        self.assertEqual(item["service"], "PLANA")
 
 
 class HealthCheckHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -210,6 +243,8 @@ class HealthCheckServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             port=port,
             service_name="PLANA",
             bot_id="plana",
+            public_url=None,
+            local_url=f"http://127.0.0.1:{port}/health",
         )
         server = HealthCheckServer(bot, cfg)
         started = await server.start()
@@ -238,6 +273,8 @@ class HealthCheckServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             port=port,
             service_name="PLANA",
             bot_id="plana",
+            public_url=None,
+            local_url=f"http://127.0.0.1:{port}/health",
         )
         server = HealthCheckServer(bot, cfg)
         try:
@@ -252,28 +289,26 @@ class HealthCheckServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await server.stop()
 
     async def test_plana_and_arona_bind_different_ports(self) -> None:
-        plana = _make_bot(bot_id="plana", display_name="PLANA")
-        arona = _make_bot(bot_id="arona", display_name="ARONA")
-        _mark_healthy(plana)
-        _mark_healthy(arona)
         plana_port = self._free_port()
         arona_port = self._free_port()
         # 念のため衝突していたら取り直す
         while arona_port == plana_port:
             arona_port = self._free_port()
+        cfg = {
+            "health_check": {
+                "enabled": True,
+                "host": "127.0.0.1",
+                "plana": {"port": plana_port, "host": "127.0.0.1"},
+                "arona": {"port": arona_port, "host": "127.0.0.1"},
+            }
+        }
+        plana = _make_bot(bot_id="plana", display_name="PLANA", config=cfg)
+        arona = _make_bot(bot_id="arona", display_name="ARONA", config=cfg)
+        _mark_healthy(plana)
+        _mark_healthy(arona)
         servers = []
         try:
-            with patch.dict(
-                os.environ,
-                {
-                    "HEALTH_CHECK_ENABLED": "true",
-                    "HEALTH_CHECK_HOST": "127.0.0.1",
-                    "PLANA_HEALTH_CHECK_PORT": str(plana_port),
-                    "ARONA_HEALTH_CHECK_PORT": str(arona_port),
-                },
-                clear=False,
-            ):
-                servers = await start_health_servers((plana, arona))
+            servers = await start_health_servers((plana, arona))
             self.assertTrue(all(server.running for server in servers))
             # 片方を止めてももう片方は残る
             await servers[0].stop()
@@ -295,6 +330,8 @@ class HealthCheckServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             port=port,
             service_name="PLANA",
             bot_id="plana",
+            public_url=None,
+            local_url=f"http://127.0.0.1:{port}/health",
         )
         server = HealthCheckServer(bot, cfg)
         started = await server.start()

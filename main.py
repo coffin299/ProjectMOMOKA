@@ -15,6 +15,7 @@ from MOMOKA.storage import NS_LOGGING_CHANNELS, get_default_settings_db
 from MOMOKA.utilities.command_i18n import CommandDescriptionTranslator
 from MOMOKA.utilities.health_check import (
     attach_health_state,
+    notify_health_startup,
     start_health_servers,
     stop_health_servers,
 )
@@ -623,6 +624,8 @@ class Momoka(commands.Bot):
             return
         # READY を記録する
         health_state.mark_gateway_ready()
+        # 初回 READY で監視 URL をログ / Discord ログチャンネルへ出す
+        notify_health_startup(self)
 
     def _resolve_discord_status(self, raw: object) -> discord.Status:
         """core_config.presence.status 文字列を discord.Status に変換する。"""

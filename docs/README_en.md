@@ -212,7 +212,7 @@ Recommended: rate-limit `/d/*` on Cloudflare. Do not force Cloudflare Access log
    pip install -r requirements.txt
    python main.py
    ```
-   On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC, LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API (plus manual “YT / Nico cookie save” buttons). If embedding fails, a separate login window is opened. The WebView is hidden when not selected to reduce memory. Opening the Host API URL in a normal browser will not drive the Web tab — use the Host GUI from `startMOMOKA.bat`. Rebuild after `GUI_BUILD_ID` changes.  
+   On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / **Status** / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC, LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. **Status** shows PLANA / ARONA `/health` state and monitor URLs. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API (plus manual “YT / Nico cookie save” buttons). If embedding fails, a separate login window is opened. The WebView is hidden when not selected to reduce memory. Opening the Host API URL in a normal browser will not drive the Web tab — use the Host GUI from `startMOMOKA.bat`. Rebuild after `GUI_BUILD_ID` changes.  
    Log colors: `[USER_INPUT]` yellow-green, `[LLM_RESPONSE]` cyan, `[GUILD_EVENT]` blue; `[PLANA]` / `[ARONA]` tag colors unchanged. `[LLM_RESPONSE]` includes `requester_id=<Discord user id>` for search.  
    API binds `127.0.0.1` only with a startup Bearer token (**not** the future guild-admin web dashboard; do not expose in a browser).  
    All logs append to `data/momoka_gui.txt` and `data/momoka_gui.log`, each rotating at **10MB × 5**. On start the GUI restores up to **10000 lines** from the `.log` tail (with a byte cap). Clear affects the UI only. The process emits a `[MEM]` snapshot every 5 minutes (RSS, child processes, conversation/memory counts, disk usage).
@@ -249,11 +249,12 @@ Settings live under `configs/` as category YAML files. Each key is documented wi
 | `count_config.yaml` | Server-count posting to bot lists (top.gg, Void Bots, DEL, etc., PLANA) |
 | `utilities_config.yaml` | Utilities |
 | `core_config.yaml` | Shared core settings (`presence.activity_type` / `presence.status` / `presence.status_rotation`; placeholders `{guild_count}` `{version}` `{build_date}` `{status_version}`). `memory_monitor` sets the periodic RSS log interval and optional tracemalloc |
+| `health_check_config.yaml` | PLANA / ARONA HTTP `/health` bind, ports, and public URL |
 | `commands_i18n_config.default.yaml` | Slash command description i18n catalog (loaded directly; no runtime copy) |
 
 ### Health check (UptimeRobot)
 
-PLANA and ARONA run in **one process**. Each bot serves an independent HTTP `/health` that reports **Discord Gateway connectivity**, not merely process liveness. See `.env.example` in the repository root for sample environment variables.
+PLANA and ARONA run in **one process**. Each bot serves an independent HTTP `/health` that reports **Discord Gateway connectivity**, not merely process liveness. Settings live in `configs/health_check_config.yaml`.
 
 | Item | Spec |
 |------|------|
@@ -266,19 +267,27 @@ PLANA and ARONA run in **one process**. Each bot serves an independent HTTP `/he
 
 HTTP 200 requires: initialization complete, `is_ready()`, not closed, Gateway connected, and a responsive event loop. The endpoint returns 503 before READY and while the Gateway is reconnecting. After process exit the HTTP server is gone, so external monitors see a connection failure.
 
-```env
-HEALTH_CHECK_ENABLED=true
-HEALTH_CHECK_HOST=0.0.0.0
-HEALTH_CHECK_PORT=8080
-PLANA_HEALTH_CHECK_PORT=8080
-ARONA_HEALTH_CHECK_PORT=8081
+```yaml
+health_check:
+  enabled: true
+  host: 0.0.0.0
+  public_host: YOUR_PUBLIC_HOST
+  public_scheme: http
+  plana:
+    port: 8080
+    public_url: ''
+  arona:
+    port: 8081
+    public_url: ''
 ```
 
-- `HEALTH_CHECK_ENABLED=false` skips the HTTP server
-- Shared `HEALTH_CHECK_PORT` applies to **PLANA only** (avoids a same-process port clash)
-- ARONA uses `ARONA_HEALTH_CHECK_PORT` or default `8081`
+- `health_check.enabled: false` skips the HTTP server
+- Keep ports separate via `health_check.plana.port` / `health_check.arona.port`
 - Responses never include tokens, exceptions, or host details
 - Per-request access logs are omitted; Gateway connect/disconnect/reconnect, health transitions, and HTTP start/stop/bind failures are logged
+- On first READY the monitor URL is written to logs. If PLANA Discord log channels are configured, the same line is delivered there as a startup notice
+- The Host GUI **Status** tab shows ok/down and the URLs
+- Set the public URL with `health_check.public_host` (optional `public_scheme`) or per-bot `public_url`
 
 UptimeRobot example (5-minute interval, any non-200 is down, Discord webhook on down and recovery):
 
@@ -559,7 +568,7 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 ### Health check returns 503 or connection fails
 
 1. 503 is expected right after start and during Gateway reconnect; confirm it returns 200 after READY / RESUME
-2. PLANA uses `8080` and ARONA uses `8081`. Shared `HEALTH_CHECK_PORT` does not change ARONA
+2. PLANA uses `8080` and ARONA uses `8081`. Change ports in `configs/health_check_config.yaml`
 3. `health check server failed to start` in logs means bind failed (for example a port clash); the bot itself keeps running
 4. After process exit the port refuses connections. Configure UptimeRobot to treat any non-200 as down
 

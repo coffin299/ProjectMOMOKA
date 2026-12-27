@@ -17,6 +17,8 @@ CONFIGS_DIR_NAME = "configs"
 CATEGORIES: List[str] = [
     "core",
     "bots",
+    # Discord Bot HTTP ヘルスチェック（UptimeRobot 等）
+    "health_check",
     "llm",
     # LLM 画像生成（旧 llm.image_generator）
     "image_generator",

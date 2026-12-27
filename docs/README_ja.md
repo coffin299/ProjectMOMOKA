@@ -223,7 +223,7 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
    pip install -r requirements.txt
    python main.py
    ```
-   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
+   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ **ステータス** / Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。**ステータス** では PLANA / ARONA の `/health` 状態と監視 URL を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
    ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
    API は `127.0.0.1` のみ・起動時 Bearer トークン必須（**ギルド管理者向け Web ダッシュボードとは別**。ブラウザ公開しない）。  
    全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記し、各ファイルは **10MB × 5** でローテーションする。起動時 GUI は `.log` 末尾 **最大 10000 行**（読込バイト上限あり）を復元表示する。Clear は画面のみ。プロセスは 5 分間隔で `[MEM]` 定期ログ（RSS・子プロセス・会話/メモリ件数・ディスク容量など）を出す。
@@ -252,11 +252,12 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 | `count_config.yaml` | 掲載サイト向けサーバー数投稿（top.gg / Void Bots / DEL 等・PLANA） |
 | `utilities_config.yaml` | ユーティリティ |
 | `core_config.yaml` | コア共通設定（`presence.activity_type` / `presence.status` / `presence.status_rotation`。文言は `{guild_count}` `{version}` `{build_date}` `{status_version}` を置換）。`memory_monitor` で定期 RSS ログ間隔と任意の tracemalloc を設定 |
+| `health_check_config.yaml` | PLANA / ARONA の HTTP `/health`（待受・ポート・公開 URL） |
 | `commands_i18n_config.default.yaml` | スラッシュコマンド説明の多言語カタログ（コピーせず直接読み込み） |
 
 ### ヘルスチェック（UptimeRobot）
 
-PLANA と ARONA は同一プロセスで動きます。各 Bot が独立した HTTP `/health` を持ち、**プロセス生存ではなく Discord Gateway 接続を含む稼働**を返します。詳細な環境変数例はリポジトリ直下の `.env.example` を参照してください。
+PLANA と ARONA は同一プロセスで動きます。各 Bot が独立した HTTP `/health` を持ち、**プロセス生存ではなく Discord Gateway 接続を含む稼働**を返します。設定は `configs/health_check_config.yaml` です。
 
 | 項目 | 仕様 |
 |------|------|
@@ -269,19 +270,27 @@ PLANA と ARONA は同一プロセスで動きます。各 Bot が独立した H
 
 正常（200）になる条件: 初期化完了、`is_ready()`、未 close、Gateway 接続中、イベントループ応答可能。起動直後の READY 前、Gateway 再接続中、切断中は 503 です。プロセス終了後は HTTP 自体が止まり、外部監視は接続失敗として検知します。
 
-```env
-HEALTH_CHECK_ENABLED=true
-HEALTH_CHECK_HOST=0.0.0.0
-HEALTH_CHECK_PORT=8080
-PLANA_HEALTH_CHECK_PORT=8080
-ARONA_HEALTH_CHECK_PORT=8081
+```yaml
+health_check:
+  enabled: true
+  host: 0.0.0.0
+  public_host: YOUR_PUBLIC_HOST
+  public_scheme: http
+  plana:
+    port: 8080
+    public_url: ''
+  arona:
+    port: 8081
+    public_url: ''
 ```
 
-- `HEALTH_CHECK_ENABLED=false` で HTTP サーバを起動しません
-- 共通の `HEALTH_CHECK_PORT` は **PLANA のみ**に適用します（同一プロセスでのポート衝突防止）
-- ARONA は `ARONA_HEALTH_CHECK_PORT` または既定 `8081` を使います
+- `health_check.enabled: false` で HTTP サーバを起動しません
+- ポートは `health_check.plana.port` / `health_check.arona.port` で分けます
 - 応答にトークン・例外・ホスト情報は含めません
 - 毎回の HTTP リクエストはログしません。Gateway 接続/切断/再接続、ヘルス変化、HTTP 起動/停止/起動失敗を記録します
+- 初回 READY 時に監視 URL をログへ出します。PLANA の Discord ログチャンネル設定があれば、そこにも起動通知として届きます
+- Host GUI の **ステータス** タブで ok/down と URL を確認できます
+- 公開 URL は `health_check.public_host`（と任意の `public_scheme`）、または Bot 別 `public_url` で指定します
 
 UptimeRobot 登録例（監視間隔 5 分、HTTP 200 以外を異常、異常と復旧の両方で Discord Webhook 通知）:
 
@@ -592,7 +601,7 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 ### ヘルスチェックが 503 / 接続できない
 
 1. Bot 起動直後や Gateway 再接続中は 503 が正常動作。READY / RESUME 後に 200 へ戻るか確認する
-2. PLANA は `8080`、ARONA は `8081`。共通 `HEALTH_CHECK_PORT` だけでは ARONA のポートは変わらない
+2. PLANA は `8080`、ARONA は `8081`。変更は `configs/health_check_config.yaml` の各 Bot の `port`
 3. ログの `health check server failed to start` はポート競合などの bind 失敗。Bot 本体は継続する
 4. プロセス停止後は接続拒否になる。UptimeRobot 側は 200 以外を異常とする
 

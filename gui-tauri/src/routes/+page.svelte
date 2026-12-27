@@ -5,6 +5,7 @@
   import StatusBar from "$lib/components/StatusBar.svelte";
   import ShutdownButton from "$lib/components/ShutdownButton.svelte";
   import OpsDashboard from "$lib/components/OpsDashboard.svelte";
+  import StatusPanel from "$lib/components/StatusPanel.svelte";
   import LogPanel from "$lib/components/LogPanel.svelte";
   import UserDataPanel from "$lib/components/UserDataPanel.svelte";
   import WebPanel from "$lib/components/WebPanel.svelte";
@@ -12,6 +13,7 @@
     buildFormat,
     emptyFormat,
     type GuildItem,
+    type HealthItem,
     type StatusFormat,
     type StatusPayload,
     type VcItem,
@@ -26,7 +28,7 @@
   import { initSession } from "$lib/session";
   import "$lib/styles/discord-theme.css";
 
-  type LogNavId = Exclude<NavId, "overview" | "privacy" | "web">;
+  type LogNavId = Exclude<NavId, "overview" | "status" | "privacy" | "web">;
 
   const FEED_ROWS = 80;
   const EMPTY_ENTRIES: LogEntry[] = [];
@@ -60,6 +62,7 @@
   let status = $state<StatusPayload | null>(null);
   let vc = $state<VcItem[]>([]);
   let guilds = $state<GuildItem[]>([]);
+  let healthItems = $state<HealthItem[]>([]);
   let avgLatency = $state<number | null>(null);
   let format = $state<StatusFormat>(emptyFormat);
 
@@ -78,6 +81,7 @@
       status = snap.status ?? null;
       vc = snap.vc?.items ?? [];
       guilds = snap.guilds?.items ?? [];
+      healthItems = snap.health?.items ?? [];
       avgLatency = snap.llm?.average_seconds ?? null;
       format = buildFormat(status, avgLatency);
       apiLabel = "ok";
@@ -172,6 +176,8 @@
           uptime={format.uptime}
           alive={status?.alive}
         />
+      {:else if nav === "status"}
+        <StatusPanel items={healthItems} />
       {:else if nav === "privacy"}
         <UserDataPanel />
       {:else if nav !== "web"}

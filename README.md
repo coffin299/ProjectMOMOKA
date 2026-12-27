@@ -116,7 +116,7 @@
 - **Party LFG** — **JA:** ギルド単位の4人パーティ募集（`/party`・日曜 0:00 JST リセット・**PLANA のみ**） · **EN:** Per-guild 4-player LFG (`/party`; Sunday 00:00 JST reset; **PLANA only**)
 - **Utilities** — `/help` · `/language user|guild` · `/invite` · `/updates` · `/support` · `/feedback` · `/ping` · `/latex` など
 - **JA:** 5 分間隔の `[MEM]` 定期ログで RSS・子プロセス・会話/メモリ件数・ディスク容量を記録し、GUI ログは 10MB × 5 でローテーションする · **EN:** A `[MEM]` snapshot every 5 minutes records RSS, child processes, conversation/memory counts, and disk usage; GUI logs rotate at 10MB × 5
-- **JA:** PLANA / ARONA それぞれ `GET /health` を公開し、Discord Gateway 接続を含む稼働を UptimeRobot 等から監視できる · **EN:** Each of PLANA / ARONA exposes `GET /health` so uptime monitors can watch Discord Gateway connectivity, not just the process
+- **JA:** PLANA / ARONA それぞれ `GET /health` を公開し、Discord Gateway 接続を含む稼働を UptimeRobot 等から監視できる。初回 READY で監視 URL をログ通知し、Host GUI のステータスタブでも確認できる · **EN:** Each of PLANA / ARONA exposes `GET /health` so uptime monitors can watch Discord Gateway connectivity. The monitor URL is logged on first READY and shown on the Host GUI Status tab
 
 ---
 

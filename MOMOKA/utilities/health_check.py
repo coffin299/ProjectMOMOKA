@@ -3,18 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from dataclasses import dataclass
-from typing import Any, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from aiohttp import web
 
 logger = logging.getLogger(__name__)
 
-# 共通環境変数名（指示書どおり）
-_ENV_ENABLED = "HEALTH_CHECK_ENABLED"
-_ENV_HOST = "HEALTH_CHECK_HOST"
-_ENV_PORT = "HEALTH_CHECK_PORT"
 # 既定の待受
 _DEFAULT_HOST = "0.0.0.0"
 # PLANA 既定ポート（指示書のデフォルト）
@@ -27,35 +22,42 @@ _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 # イベントループ応答確認の上限秒
 _LOOP_PING_TIMEOUT_SECONDS = 2.0
+# YAML プレースホルダ（公開 URL 未設定扱い）
+_PUBLIC_HOST_PLACEHOLDERS = frozenset({"", "YOUR_PUBLIC_HOST"})
 
 
-def _env_text(*keys: str) -> Optional[str]:
-    """先に見つかった非空の環境変数を返す。"""
-    # 候補キーを順に見る
-    for key in keys:
-        # 未設定は次へ
-        raw = os.environ.get(key)
-        # None は未設定
-        if raw is None:
-            continue
-        # 前後空白を除く
-        text = str(raw).strip()
-        # 空文字は未設定扱い
-        if not text:
-            continue
-        # 採用する
-        return text
-    # どれも無い
-    return None
+def _as_mapping(raw: Any) -> Dict[str, Any]:
+    """dict 以外は空 mapping にする。"""
+    # Mapping なら dict 化して返す
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    # それ以外は空
+    return {}
 
 
-def _parse_bool(raw: Optional[str], default: bool) -> bool:
-    """環境変数の真偽値を解釈する。不正値は既定へ倒す。"""
+def _cfg_text(raw: Any) -> Optional[str]:
+    """設定値を非空文字列にする。空なら None。"""
+    # 未設定
+    if raw is None:
+        return None
+    # 前後空白を除く
+    text = str(raw).strip()
+    # 空文字は未設定
+    if not text:
+        return None
+    return text
+
+
+def _parse_bool(raw: Any, default: bool) -> bool:
+    """YAML の真偽値を解釈する。不正値は既定へ倒す。"""
     # 未設定は既定
     if raw is None:
         return default
+    # YAML の bool はそのまま
+    if isinstance(raw, bool):
+        return raw
     # 小文字化して比較する
-    lowered = raw.strip().lower()
+    lowered = str(raw).strip().lower()
     # 真
     if lowered in _TRUE_VALUES:
         return True
@@ -63,19 +65,19 @@ def _parse_bool(raw: Optional[str], default: bool) -> bool:
     if lowered in _FALSE_VALUES:
         return False
     # 不正値は警告して既定
-    logger.warning("Invalid boolean env value %r; using default %s", raw, default)
+    logger.warning("Invalid boolean health_check value %r; using default %s", raw, default)
     return default
 
 
-def _parse_port(raw: Optional[str], default: int) -> int:
-    """環境変数のポート番号を解釈する。不正値は既定へ倒す。"""
+def _parse_port(raw: Any, default: int) -> int:
+    """YAML のポート番号を解釈する。不正値は既定へ倒す。"""
     # 未設定は既定
-    if raw is None:
+    if raw is None or raw == "":
         return default
     try:
         # 整数化する
         port = int(raw)
-    except ValueError:
+    except (TypeError, ValueError):
         # 数値でない
         logger.warning("Invalid health check port %r; using default %s", raw, default)
         return default
@@ -125,29 +127,46 @@ class HealthCheckConfig:
     service_name: str
     # ログ用 bot_id
     bot_id: str
+    # 外部監視向け公開 URL（未設定なら None）
+    public_url: Optional[str]
+    # ホスト上で叩けるローカル URL
+    local_url: str
+
+
+def _health_check_root(bot: Any) -> Dict[str, Any]:
+    """bot.config から health_check ブロックを取り出す。"""
+    # マージ済み設定
+    config = getattr(bot, "config", None)
+    # dict でなければ空
+    root = _as_mapping(config)
+    # health_check 節
+    return _as_mapping(root.get("health_check"))
 
 
 def load_health_check_config(bot: Any) -> HealthCheckConfig:
-    """環境変数から Bot 単位の設定を組み立てる。"""
+    """YAML（bot.config.health_check）から Bot 単位の設定を組み立てる。"""
     # Bot ID を正規化する
     bot_id = str(getattr(bot, "bot_id", "") or "plana").strip().lower() or "plana"
-    # Bot 別プレフィックス（例: PLANA_）
-    prefix = bot_id.upper() + "_"
-    # 有効フラグ: Bot 別 → 共通 → 既定 True
-    enabled_raw = _env_text(prefix + _ENV_ENABLED, _ENV_ENABLED)
-    enabled = _parse_bool(enabled_raw, True)
+    # 共通設定
+    shared = _health_check_root(bot)
+    # Bot 別設定
+    per_bot = _as_mapping(shared.get(bot_id))
+    # 共通 enabled が false なら全体停止
+    shared_enabled = _parse_bool(shared.get("enabled"), True)
+    # Bot 別 enabled（未設定は true）
+    bot_enabled = _parse_bool(per_bot.get("enabled"), True)
+    # 両方 true のときだけ起動する
+    enabled = bool(shared_enabled and bot_enabled)
     # Host: Bot 別 → 共通 → 0.0.0.0
-    host = _env_text(prefix + _ENV_HOST, _ENV_HOST) or _DEFAULT_HOST
+    host = _cfg_text(per_bot.get("host")) or _cfg_text(shared.get("host")) or _DEFAULT_HOST
     # ポート既定は Bot ごと
     default_port = default_port_for_bot(bot_id)
-    # PLANA だけ共通 HEALTH_CHECK_PORT をフォールバックに使う（衝突防止）
-    if bot_id == "plana":
-        port_raw = _env_text(prefix + _ENV_PORT, _ENV_PORT)
-    else:
-        # ARONA は共通 PORT を見ない（同一プロセスで 8080 二重 bind を避ける）
-        port_raw = _env_text(prefix + _ENV_PORT)
-    # ポートを解釈する
-    port = _parse_port(port_raw, default_port)
+    # Bot 別 port のみ使う（共通 port は衝突するので持たない）
+    port = _parse_port(per_bot.get("port"), default_port)
+    # ローカル確認用 URL（bind が 0.0.0.0 でも loopback で叩ける）
+    local_url = f"http://127.0.0.1:{port}/health"
+    # 公開 URL を組み立てる
+    public_url = _resolve_public_url(shared, per_bot, port)
     # 設定を返す
     return HealthCheckConfig(
         enabled=enabled,
@@ -155,7 +174,58 @@ def load_health_check_config(bot: Any) -> HealthCheckConfig:
         port=port,
         service_name=service_name_from_bot(bot),
         bot_id=bot_id,
+        public_url=public_url,
+        local_url=local_url,
     )
+
+
+def _normalize_public_url(raw: str) -> Optional[str]:
+    """公開 URL を http(s) の /health に正規化する。"""
+    # 前後空白と末尾スラッシュを除く
+    text = str(raw or "").strip().rstrip("/")
+    # 空は未設定
+    if not text:
+        return None
+    # http(s) 以外は拒否する
+    if not (text.startswith("http://") or text.startswith("https://")):
+        logger.warning("Ignoring invalid health check public URL: %s", raw)
+        return None
+    # 既に /health ならそのまま
+    if text.endswith("/health"):
+        return text
+    # パスが無ければ /health を付ける
+    return f"{text}/health"
+
+
+def _resolve_public_url(
+    shared: Mapping[str, Any],
+    per_bot: Mapping[str, Any],
+    port: int,
+) -> Optional[str]:
+    """Bot 別 public_url → 共通 public_host の順で公開 URL を決める。"""
+    # Bot 別の完全 URL
+    explicit = _cfg_text(per_bot.get("public_url"))
+    # あれば正規化して返す
+    if explicit:
+        return _normalize_public_url(explicit)
+    # 公開ホスト名
+    public_host = _cfg_text(shared.get("public_host"))
+    # 未設定・プレースホルダは公開 URL なし
+    if not public_host or public_host in _PUBLIC_HOST_PLACEHOLDERS:
+        return None
+    # スキーム（既定 http）
+    scheme = (_cfg_text(shared.get("public_scheme")) or "http").lower()
+    # http/https 以外は http に倒す
+    if scheme not in ("http", "https"):
+        logger.warning("Invalid health check public scheme %r; using http", scheme)
+        scheme = "http"
+    # ホストにスキームが混ざっていたら剥がす
+    host = public_host.replace("https://", "").replace("http://", "").strip().strip("/")
+    # 空ホストは無効
+    if not host:
+        return None
+    # 監視 URL を組み立てる
+    return f"{scheme}://{host}:{port}/health"
 
 
 class HealthState:
@@ -507,6 +577,88 @@ async def start_health_servers(bots: Iterable[Any]) -> List[HealthCheckServer]:
         # Bot からも止められるようにする
         bot.health_server = server
     return servers
+
+
+def describe_health_item(bot: Any) -> dict:
+    """GUI / 起動通知向けの 1 Bot 分ステータス。"""
+    # サーバがあればその設定を使う
+    server = getattr(bot, "health_server", None)
+    # 設定を解決する
+    if server is not None and getattr(server, "config", None) is not None:
+        config = server.config
+        running = bool(getattr(server, "running", False))
+    else:
+        # 未起動でも環境変数から表示用設定を作る
+        config = load_health_check_config(bot)
+        running = False
+    # Gateway 状態
+    state = attach_health_state(bot)
+    # 無効
+    if not config.enabled:
+        status = "disabled"
+        http_status = None
+        healthy = False
+    # HTTP が上がっていない
+    elif not running:
+        status = "down"
+        http_status = None
+        healthy = False
+    else:
+        # 同期判定（GUI スナップショットは Bot ループ上）
+        healthy = evaluate_health_sync(bot, state)
+        status = "ok" if healthy else "down"
+        http_status = 200 if healthy else 503
+    # 内部情報を含めない表示用辞書
+    return {
+        "bot_id": config.bot_id,
+        "service": config.service_name,
+        "status": status,
+        "healthy": healthy,
+        "http_status": http_status,
+        "enabled": config.enabled,
+        "running": running,
+        "port": config.port,
+        "local_url": config.local_url,
+        "public_url": config.public_url,
+    }
+
+
+def collect_health_snapshot() -> dict:
+    """登録済み全 Bot のヘルス一覧。"""
+    # 循環 import 回避
+    from MOMOKA.bots.registry import registry
+
+    # 結果行
+    items = []
+    # 登録順で集める
+    for _bot_id, bot, _display in registry.iter_entries():
+        items.append(describe_health_item(bot))
+    return {"items": items}
+
+
+def notify_health_startup(bot: Any) -> None:
+    """初回 READY 時に監視 URL をログへ出す（Discord ログチャンネルにも流れる）。"""
+    # 再接続 READY では再送しない
+    if bool(getattr(bot, "_health_startup_notified", False)):
+        return
+    # 送信済みにする
+    bot._health_startup_notified = True
+    # 表示用ステータス
+    item = describe_health_item(bot)
+    # 無効ならその旨だけ
+    if not item["enabled"]:
+        logger.info("%s health check disabled", item["service"])
+        return
+    # 公開 URL が無ければローカル URL を案内する
+    public = item["public_url"] or "(set health_check.public_host in configs/health_check_config.yaml)"
+    # 起動通知（運用者がコピーしやすい1行）
+    logger.info(
+        "%s health check URL: public=%s local=%s status=%s",
+        item["service"],
+        public,
+        item["local_url"],
+        item["status"],
+    )
 
 
 async def stop_health_servers(servers: Iterable[HealthCheckServer]) -> None:

@@ -27,11 +27,25 @@ export type GuildItem = {
   joined_at?: string | null;
 };
 
+export type HealthItem = {
+  bot_id: string;
+  service: string;
+  status: string;
+  healthy: boolean;
+  http_status: number | null;
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  local_url: string;
+  public_url: string | null;
+};
+
 export type SnapshotPayload = {
   status: StatusPayload;
   vc: { items: VcItem[] };
   guilds: { items: GuildItem[] };
   llm: { average_seconds: number | null };
+  health?: { items: HealthItem[] };
 };
 
 export type StatusFormat = {

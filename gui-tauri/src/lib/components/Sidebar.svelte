@@ -3,6 +3,7 @@
 
   const ITEMS: { id: NavId; label: string }[] = [
     { id: "overview", label: "Overview" },
+    { id: "status", label: "ステータス" },
     { id: "web", label: "Web" },
     { id: "general", label: "一般" },
     { id: "llm", label: "LLM" },
