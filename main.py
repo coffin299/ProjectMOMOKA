@@ -13,6 +13,11 @@ from discord.ext import commands, tasks
 from MOMOKA.GUI import attach_gui_logging, run_log_viewer_thread, set_bot_ref, set_dark_mode
 from MOMOKA.storage import NS_LOGGING_CHANNELS, get_default_settings_db
 from MOMOKA.utilities.command_i18n import CommandDescriptionTranslator
+from MOMOKA.utilities.health_check import (
+    attach_health_state,
+    start_health_servers,
+    stop_health_servers,
+)
 from MOMOKA.utilities.memory_monitor import register_bot, start_memory_monitor
 from MOMOKA.utilities.restart_notice import shutdown_allowed_user_id
 from MOMOKA.version import VERSION, get_build_date, status_version_string
@@ -196,6 +201,10 @@ class Momoka(commands.Bot):
         self.cogs_to_load = cogs_to_load
         # ランタイム設定用 SQLite（プロセス共通インスタンス）
         self.settings_db = get_default_settings_db()
+        # ヘルスチェック用の Gateway / 初期化状態
+        attach_health_state(self)
+        # HTTP ヘルスチェックサーバ（run_bots で起動）
+        self.health_server = None
 
     def is_admin(self, user_id: int) -> bool:
         """ユーザーが管理者かどうかをチェック"""
@@ -338,8 +347,24 @@ class Momoka(commands.Bot):
             "%s shutdown: closing Discord connection",
             self.display_name,
         )
+        # 終了開始時点でヘルスを異常扱いにする
+        health_state = getattr(self, "health_state", None)
+        if health_state is not None:
+            health_state.mark_closed()
         # discord.py 本来のクローズ処理へ進む
         await super().close()
+        # この Bot の HTTP ヘルスチェックを止める（他 Bot には影響しない）
+        health_server = getattr(self, "health_server", None)
+        if health_server is not None:
+            try:
+                await health_server.stop()
+            except Exception as e:
+                logging.warning(
+                    "%s health check server stop failed during close: %s",
+                    self.display_name,
+                    e,
+                )
+            self.health_server = None
         # 切断完了をログする
         logging.info("%s shutdown: Discord connection closed", self.display_name)
 
@@ -553,6 +578,51 @@ class Momoka(commands.Bot):
 
         # エラーハンドラを設定する
         self.tree.on_error = self.on_app_command_error
+
+        # setup_hook 完了をヘルス判定へ渡す（READY 前なので HTTP はまだ 503）
+        health_state = getattr(self, "health_state", None)
+        if health_state is not None:
+            health_state.mark_initialized()
+
+    async def on_connect(self) -> None:
+        """Gateway ソケット接続。再接続完了まではヘルスを上げない。"""
+        # 状態オブジェクトを取る
+        health_state = getattr(self, "health_state", None)
+        # 無ければ何もしない
+        if health_state is None:
+            return
+        # 再接続中ログ
+        health_state.mark_gateway_connecting()
+
+    async def on_disconnect(self) -> None:
+        """Gateway 切断。再接続中はヘルスを 503 にする。"""
+        # 状態オブジェクトを取る
+        health_state = getattr(self, "health_state", None)
+        # 無ければ何もしない
+        if health_state is None:
+            return
+        # 切断を記録する
+        health_state.mark_gateway_disconnected()
+
+    async def on_resumed(self) -> None:
+        """Gateway RESUME 成功。ヘルスを復帰可能にする。"""
+        # 状態オブジェクトを取る
+        health_state = getattr(self, "health_state", None)
+        # 無ければ何もしない
+        if health_state is None:
+            return
+        # 再接続成功
+        health_state.mark_gateway_resumed()
+
+    async def on_ready(self) -> None:
+        """READY 受信。初回接続または IDENTIFY 再接続の完了。"""
+        # 状態オブジェクトを取る
+        health_state = getattr(self, "health_state", None)
+        # 無ければ何もしない
+        if health_state is None:
+            return
+        # READY を記録する
+        health_state.mark_gateway_ready()
 
     def _resolve_discord_status(self, raw: object) -> discord.Status:
         """core_config.presence.status 文字列を discord.Status に変換する。"""
@@ -1045,6 +1115,8 @@ if __name__ == "__main__":
                     "media_share is not ready; /download_* share links will fail "
                     "until external_services.media_share is configured."
                 )
+            # READY 前から /health を上げ、未接続中は 503 を返す
+            await start_health_servers((plana_bot, arona_bot))
             # 両ボットを並行起動する
             await asyncio.gather(
                 plana_bot.start(plana_token),
@@ -1060,6 +1132,15 @@ if __name__ == "__main__":
             # キャンセル・Ctrl+Cを含む全経路で両Botを閉じる。
             logging.info("Shutdown: closing all bots")
             await registry.close_all()
+            # close 漏れがあってもヘルスチェック HTTP を止める
+            leftover_health = []
+            for bot in (plana_bot, arona_bot):
+                server = getattr(bot, "health_server", None)
+                if server is not None:
+                    leftover_health.append(server)
+            if leftover_health:
+                logging.info("Shutdown: stopping health check servers")
+                await stop_health_servers(leftover_health)
             # 一時配信を止める
             logging.info("Shutdown: stopping media_share")
             await media_share_server.stop()

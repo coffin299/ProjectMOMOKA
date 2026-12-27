@@ -10,6 +10,7 @@
 - [Main Features](#main-features)
 - [Setup](#setup)
 - [Configuration](#configuration)
+- [Health check (UptimeRobot)](#health-check-uptimerobot)
 - [Command List](#command-list)
 - [Feature Details](#feature-details)
 - [Troubleshooting](#troubleshooting)
@@ -249,6 +250,42 @@ Settings live under `configs/` as category YAML files. Each key is documented wi
 | `utilities_config.yaml` | Utilities |
 | `core_config.yaml` | Shared core settings (`presence.activity_type` / `presence.status` / `presence.status_rotation`; placeholders `{guild_count}` `{version}` `{build_date}` `{status_version}`). `memory_monitor` sets the periodic RSS log interval and optional tracemalloc |
 | `commands_i18n_config.default.yaml` | Slash command description i18n catalog (loaded directly; no runtime copy) |
+
+### Health check (UptimeRobot)
+
+PLANA and ARONA run in **one process**. Each bot serves an independent HTTP `/health` that reports **Discord Gateway connectivity**, not merely process liveness. See `.env.example` in the repository root for sample environment variables.
+
+| Item | Spec |
+|------|------|
+| Methods | `GET` / `HEAD` |
+| Path | `/health` |
+| Healthy | HTTP 200 `{"status":"ok","service":"PLANA"}` |
+| Unhealthy | HTTP 503 `{"status":"down","service":"PLANA"}` |
+| Default bind | `0.0.0.0` |
+| Default ports | PLANA `8080` / ARONA `8081` |
+
+HTTP 200 requires: initialization complete, `is_ready()`, not closed, Gateway connected, and a responsive event loop. The endpoint returns 503 before READY and while the Gateway is reconnecting. After process exit the HTTP server is gone, so external monitors see a connection failure.
+
+```env
+HEALTH_CHECK_ENABLED=true
+HEALTH_CHECK_HOST=0.0.0.0
+HEALTH_CHECK_PORT=8080
+PLANA_HEALTH_CHECK_PORT=8080
+ARONA_HEALTH_CHECK_PORT=8081
+```
+
+- `HEALTH_CHECK_ENABLED=false` skips the HTTP server
+- Shared `HEALTH_CHECK_PORT` applies to **PLANA only** (avoids a same-process port clash)
+- ARONA uses `ARONA_HEALTH_CHECK_PORT` or default `8081`
+- Responses never include tokens, exceptions, or host details
+- Per-request access logs are omitted; Gateway connect/disconnect/reconnect, health transitions, and HTTP start/stop/bind failures are logged
+
+UptimeRobot example (5-minute interval, any non-200 is down, Discord webhook on down and recovery):
+
+- PLANA: `http://YOUR_PUBLIC_HOST:8080/health`
+- ARONA: `http://YOUR_PUBLIC_HOST:8081/health`
+
+Public access needs firewall/router port forwarding or a reverse proxy. Prefer HTTPS. This is separate from the Host GUI API (`127.0.0.1`).
 
 ### Runtime data (SQLite)
 
@@ -518,6 +555,13 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 ---
 
 ## Troubleshooting
+
+### Health check returns 503 or connection fails
+
+1. 503 is expected right after start and during Gateway reconnect; confirm it returns 200 after READY / RESUME
+2. PLANA uses `8080` and ARONA uses `8081`. Shared `HEALTH_CHECK_PORT` does not change ARONA
+3. `health check server failed to start` in logs means bind failed (for example a port clash); the bot itself keeps running
+4. After process exit the port refuses connections. Configure UptimeRobot to treat any non-200 as down
 
 ### Bot won't start
 

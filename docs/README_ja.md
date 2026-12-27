@@ -10,6 +10,7 @@
 - [主な機能](#主な機能)
 - [セットアップ](#セットアップ)
 - [設定](#設定)
+- [ヘルスチェック（UptimeRobot）](#ヘルスチェックuptimerobot)
 - [コマンド一覧](#コマンド一覧)
 - [機能詳細](#機能詳細)
 - [トラブルシューティング](#トラブルシューティング)
@@ -252,6 +253,42 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 | `utilities_config.yaml` | ユーティリティ |
 | `core_config.yaml` | コア共通設定（`presence.activity_type` / `presence.status` / `presence.status_rotation`。文言は `{guild_count}` `{version}` `{build_date}` `{status_version}` を置換）。`memory_monitor` で定期 RSS ログ間隔と任意の tracemalloc を設定 |
 | `commands_i18n_config.default.yaml` | スラッシュコマンド説明の多言語カタログ（コピーせず直接読み込み） |
+
+### ヘルスチェック（UptimeRobot）
+
+PLANA と ARONA は同一プロセスで動きます。各 Bot が独立した HTTP `/health` を持ち、**プロセス生存ではなく Discord Gateway 接続を含む稼働**を返します。詳細な環境変数例はリポジトリ直下の `.env.example` を参照してください。
+
+| 項目 | 仕様 |
+|------|------|
+| メソッド | `GET` / `HEAD` |
+| パス | `/health` |
+| 正常 | HTTP 200 `{"status":"ok","service":"PLANA"}` |
+| 異常 | HTTP 503 `{"status":"down","service":"PLANA"}` |
+| 既定 bind | `0.0.0.0` |
+| 既定ポート | PLANA `8080` / ARONA `8081` |
+
+正常（200）になる条件: 初期化完了、`is_ready()`、未 close、Gateway 接続中、イベントループ応答可能。起動直後の READY 前、Gateway 再接続中、切断中は 503 です。プロセス終了後は HTTP 自体が止まり、外部監視は接続失敗として検知します。
+
+```env
+HEALTH_CHECK_ENABLED=true
+HEALTH_CHECK_HOST=0.0.0.0
+HEALTH_CHECK_PORT=8080
+PLANA_HEALTH_CHECK_PORT=8080
+ARONA_HEALTH_CHECK_PORT=8081
+```
+
+- `HEALTH_CHECK_ENABLED=false` で HTTP サーバを起動しません
+- 共通の `HEALTH_CHECK_PORT` は **PLANA のみ**に適用します（同一プロセスでのポート衝突防止）
+- ARONA は `ARONA_HEALTH_CHECK_PORT` または既定 `8081` を使います
+- 応答にトークン・例外・ホスト情報は含めません
+- 毎回の HTTP リクエストはログしません。Gateway 接続/切断/再接続、ヘルス変化、HTTP 起動/停止/起動失敗を記録します
+
+UptimeRobot 登録例（監視間隔 5 分、HTTP 200 以外を異常、異常と復旧の両方で Discord Webhook 通知）:
+
+- PLANA: `http://YOUR_PUBLIC_HOST:8080/health`
+- ARONA: `http://YOUR_PUBLIC_HOST:8081/health`
+
+外部公開にはファイアウォール / ルーターのポート開放、またはリバースプロキシが必要です。可能なら HTTPS 経由にしてください。Host GUI API（`127.0.0.1`）とは別系統です。
 
 ### ランタイムデータ（SQLite）
 
@@ -551,6 +588,13 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 ---
 
 ## トラブルシューティング
+
+### ヘルスチェックが 503 / 接続できない
+
+1. Bot 起動直後や Gateway 再接続中は 503 が正常動作。READY / RESUME 後に 200 へ戻るか確認する
+2. PLANA は `8080`、ARONA は `8081`。共通 `HEALTH_CHECK_PORT` だけでは ARONA のポートは変わらない
+3. ログの `health check server failed to start` はポート競合などの bind 失敗。Bot 本体は継続する
+4. プロセス停止後は接続拒否になる。UptimeRobot 側は 200 以外を異常とする
 
 ### ボットが起動しない
 
