@@ -36,7 +36,8 @@ pub fn start_api_watchdog(app: AppHandle, state: Arc<AppState>) {
             }
 
             let client = state.client.clone();
-            let url = format!("{}/snapshot", state.cfg.api_base());
+            // 生存確認は guild 一覧を組まない軽量 ping を使う
+            let url = format!("{}/ping", state.cfg.api_base());
             let mut req = client.get(&url).timeout(WATCH_TIMEOUT);
             if state.cfg.has_auth() {
                 req = req.bearer_auth(&state.cfg.token);

@@ -49,6 +49,10 @@ pub fn is_allowed_web_url(raw: &str) -> bool {
     let Ok(parsed) = Url::parse(raw) else {
         return false;
     };
+    // 非表示待機用。YouTube を載せたままにしない
+    if raw == "about:blank" {
+        return true;
+    }
     if parsed.scheme() != "https" {
         return false;
     }
@@ -142,6 +146,10 @@ where
             }
             let page_url = payload.url().to_string();
             let _ = app_handle.emit("momoka:browser-url", json!({ "url": page_url }));
+            // 待機ページでは自動入力も cookie 採取もしない
+            if page_url == "about:blank" {
+                return;
+            }
             // 自動入力
             let login = state_arc.yt_login.lock().clone();
             let script = autofill_script(&login, payload.url().as_str());
@@ -284,15 +292,42 @@ pub fn set_browser_visible(
     if visible {
         let bounds = bounds.ok_or_else(|| "bounds_required".to_string())?;
         ensure_browser(app, state, &bounds, true)?;
+        // 採取後の about:blank から Web タブを開いたら YouTube に戻す
+        if let Some(win) = app.get_webview_window(BROWSER_LABEL) {
+            if let Ok(current) = win.url() {
+                if current.as_str() == "about:blank" {
+                    if let Ok(parsed) = YOUTUBE.parse::<Url>() {
+                        let _ = win.navigate(parsed);
+                    }
+                }
+            }
+        }
     } else if let Some(win) = app.get_webview_window(BROWSER_LABEL) {
         let _ = win.hide();
         state.browser_visible.store(false, Ordering::SeqCst);
-        // 非表示中はキャッシュを捨ててメモリを抑える（cookie はプロファイル永続）
-        let _ = win.eval("try { caches && caches.keys && caches.keys().then(ks => ks.forEach(k => caches.delete(k))); } catch (e) {}");
-    } else if let Some(bounds) = bounds {
-        ensure_browser(app, state, &bounds, false)?;
+        // YouTube を載せたまま隠すと WebView2 がメイン窓ごと固まりやすい
+        idle_browser_if_hidden(app, state);
     }
+    // 非表示かつ未作成なら生成しない（Overview 表示中の常駐 YouTube を防ぐ）
     Ok(())
+}
+
+/// 非表示中は about:blank へ寄せて YouTube の常駐を止める。
+pub fn idle_browser_if_hidden(app: &AppHandle, state: &AppState) {
+    if state.browser_visible.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(win) = app.get_webview_window(BROWSER_LABEL) else {
+        return;
+    };
+    if let Ok(current) = win.url() {
+        if current.as_str() == "about:blank" {
+            return;
+        }
+    }
+    if let Ok(parsed) = "about:blank".parse::<Url>() {
+        let _ = win.navigate(parsed);
+    }
 }
 
 /// ブラウザ操作。
@@ -450,6 +485,8 @@ pub async fn harvest_cookies_now(
     {
         eprintln!("periodic niconico cookie export failed: {err}");
     }
+    // Web タブ非表示なら YouTube を下ろす（メイン GUI の WebView2 ハング防止）
+    idle_browser_if_hidden(app, state);
     if !quiet_if_logged_out {
         let _ = app.emit(
             "momoka:youtube-cookie-status",

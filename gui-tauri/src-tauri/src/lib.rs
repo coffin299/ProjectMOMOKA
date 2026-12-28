@@ -161,13 +161,8 @@ pub fn run() {
                     browser::load_yt_login(&state).await;
                     // reload_minutes ごとの定期採取を開始
                     browser::start_yt_reload_loop(handle.clone(), state.clone());
-                    // メイン窓準備後に cookie 用 WebView を隠して起こす
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                    if let Err(err) = browser::ensure_cookie_browser(&handle, &state) {
-                        eprintln!("startup cookie browser: {err}");
-                    }
-                    // robots.txt 経由で初回採取（未ログインなら静かにスキップ）
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    // 起動直後はメイン窓だけ動かし、採取時だけ子 WebView を起こす
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
                     browser::harvest_cookies_now(&handle, &state, true).await;
                 }
             });

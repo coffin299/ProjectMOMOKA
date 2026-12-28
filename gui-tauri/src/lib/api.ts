@@ -2,6 +2,8 @@ import { apiUrl, getToken, hasSession } from "./session";
 
 export { hasSession as hostHasAuth };
 
+const FETCH_TIMEOUT_MS = 8000;
+
 async function viaHttp<T>(method: string, path: string, body?: unknown): Promise<T> {
   if (!hasSession()) {
     throw new Error("no-session");
@@ -10,7 +12,15 @@ async function viaHttp<T>(method: string, path: string, body?: unknown): Promise
     Authorization: `Bearer ${getToken()}`,
     Accept: "application/json",
   };
-  const init: RequestInit = { method, headers, cache: "no-store" };
+  const init: RequestInit = {
+    method,
+    headers,
+    cache: "no-store",
+  };
+  // 古い WebView でも動くよう timeout API があるときだけ付ける
+  if (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal) {
+    init.signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  }
   if (body !== undefined && method !== "GET" && method !== "HEAD") {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);

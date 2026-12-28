@@ -291,14 +291,13 @@ async fn read_cookies_windows(webview: &Webview) -> Result<Vec<Value>, String> {
         })
         .map_err(|e| e.to_string())?;
 
-    for _ in 0..50 {
+    for _ in 0..150 {
         if let Ok(v) = rx.try_recv() {
             return v;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    rx.recv_timeout(Duration::from_secs(2))
-        .map_err(|_| "cookie_timeout".to_string())?
+    Err("cookie_timeout".to_string())
 }
 
 #[cfg(windows)]

@@ -485,6 +485,12 @@ def create_host_gui_app(
             },
         }
 
+    @router.get("/ping")
+    def get_ping(_: None = Depends(require_token)) -> Dict[str, Any]:
+        """Watchdog 用の軽量生存確認。Bot ループへは入らない。"""
+        # プロセスが HTTP を返せるかだけ見る
+        return {"ok": True}
+
     @router.get("/status")
     def get_status(_: None = Depends(require_token)) -> Dict[str, Any]:
         """稼働ステータス。"""

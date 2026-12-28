@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     browserExportCookies,
     browserGetUrl,
@@ -19,7 +19,11 @@
   let hostEl: HTMLDivElement | undefined = $state();
   let url = $state("https://www.youtube.com/");
   let status = $state("YouTube かニコニコにログインすると cookie を保存します");
-  let syncing = $state(false);
+  // 表示同期の再入防止（$effect からは追跡しない）
+  let syncing = false;
+  // 同じ表示状態の二重 IPC を避ける
+  let lastVisible: boolean | null = null;
+  let resizeTimer: number | undefined;
 
   function measureBounds(): BrowserBounds | null {
     if (!hostEl) return null;
@@ -53,6 +57,7 @@
         "Web タブは Host GUI（Tauri）内でのみ動作します。startMOMOKA.bat から起動してください。";
       return;
     }
+    // 進行中なら重ねない（完了後の再実行は呼び出し側に任せる）
     if (syncing) return;
     syncing = true;
     try {
@@ -70,6 +75,7 @@
           return;
         }
         await browserSetVisible(true, bounds);
+        lastVisible = true;
         try {
           url = await browserGetUrl();
         } catch {
@@ -78,9 +84,10 @@
         if (status.includes("取得できません") || status.includes("失敗")) {
           status = "YouTube かニコニコにログインすると cookie を保存します";
         }
-      } else {
-        const bounds = measureBounds();
-        await browserSetVisible(false, bounds ?? undefined);
+      } else if (lastVisible !== false) {
+        // 未作成なら Rust 側は何もしない。bounds を渡すと隠したまま生成してしまう
+        await browserSetVisible(false);
+        lastVisible = false;
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -88,6 +95,15 @@
     } finally {
       syncing = false;
     }
+  }
+
+  function scheduleVisibleSync() {
+    if (!visible) return;
+    if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      resizeTimer = undefined;
+      void syncVisibility();
+    }, 80);
   }
 
   async function runNav(action: () => Promise<void>) {
@@ -110,14 +126,16 @@
   }
 
   $effect(() => {
+    // visible / hostEl の変化だけを見る。syncing や status では再実行しない
     void visible;
     void hostEl;
-    void syncVisibility();
+    untrack(() => {
+      void syncVisibility();
+    });
   });
 
   onMount(() => {
     let offs: Array<() => void> = [];
-    let resizeObserver: ResizeObserver | undefined;
     void (async () => {
       offs.push(
         await onYoutubeCookieStatus((data) => {
@@ -132,12 +150,13 @@
     })();
 
     const onResize = () => {
-      if (visible) void syncVisibility();
+      scheduleVisibleSync();
     };
     window.addEventListener("resize", onResize);
+    let resizeObserver: ResizeObserver | undefined;
     if (hostEl && typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => {
-        if (visible) void syncVisibility();
+        scheduleVisibleSync();
       });
       resizeObserver.observe(hostEl);
     }
@@ -145,6 +164,7 @@
     return () => {
       window.removeEventListener("resize", onResize);
       resizeObserver?.disconnect();
+      if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
       for (const off of offs) off();
       void browserSetVisible(false);
     };

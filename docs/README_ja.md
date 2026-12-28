@@ -223,12 +223,12 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
    pip install -r requirements.txt
    python main.py
    ```
-   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ **ステータス** / Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。**ステータス** では PLANA / ARONA の `/health` 状態と監視 URL を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide してメモリを抑える。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
+   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ **ステータス** / Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。**ステータス** では PLANA / ARONA の `/health` 状態と監視 URL を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide し、cookie 採取後は `about:blank` へ戻して YouTube を常駐させない（メイン GUI の応答停止防止）。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
    ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
    API は `127.0.0.1` のみ・起動時 Bearer トークン必須（**ギルド管理者向け Web ダッシュボードとは別**。ブラウザ公開しない）。  
    全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記し、各ファイルは **10MB × 5** でローテーションする。起動時 GUI は `.log` 末尾 **最大 10000 行**（読込バイト上限あり）を復元表示する。Clear は画面のみ。プロセスは 5 分間隔で `[MEM]` 定期ログ（RSS・子プロセス・会話/メモリ件数・ディスク容量など）を出す。
    **ログ管理**パネル: Discord ユーザー ID でログ・DB（`speech_auto_join_users` / VC 再起動セッション内 `requester_id`）を検索。ログは選択／一括で日時のみ残してマスク（`.log`/`.txt`）、DB は選択／一括で完全削除。API: `GET /privacy/search`・`POST /privacy/logs/mask`・`POST /privacy/db/delete`。  
-   初回は `startMOMOKA.bat` が `gui-tauri.exe` 未作成なら自動ビルド。`gui-tauri/GUI_BUILD_ID` が release 側スタンプと一致すればスキップ、変われば再ビルド。cargo / npm の PATH も補完。Rust・Node・VS Build Tools 未導入時は警告して Bot 継続。ビルド前に残留 Tauri を停止。`gui-tauri.exe` は gitignore のため別 PC では必ずローカルビルドが必要。Host GUI は FastAPI が `gui-tauri/build` を配信し、Tauri はその URL（`/?t=token`）を開く。メトリクスは HTTP `/snapshot`、ログは EventSource。Web タブのみ Tauri IPC。ステータスバー `api` に失敗理由。寿命は Job Object + 親 PID + watchdog。  
+   初回は `startMOMOKA.bat` が `gui-tauri.exe` 未作成なら自動ビルド。`gui-tauri/GUI_BUILD_ID` が release 側スタンプと一致すればスキップ、変われば再ビルド。cargo / npm の PATH も補完。Rust・Node・VS Build Tools 未導入時は警告して Bot 継続。ビルド前に残留 Tauri を停止。`gui-tauri.exe` は gitignore のため別 PC では必ずローカルビルドが必要。Host GUI は FastAPI が `gui-tauri/build` を配信し、Tauri はその URL（`/?t=token`）を開く。メトリクスは HTTP `/snapshot`、ログは EventSource。Web タブのみ Tauri IPC。ステータスバー `api` に失敗理由。寿命は Job Object + 親 PID + watchdog（`/host-gui/api/ping`）。HTTP fetch は 8 秒で打ち切る。  
    本体は `MOMOKA/GUI/` + `gui-tauri/`。ステータスの **Servers** は PLANA 単体、**VC / LLM** は PLANA + ARONA 合算。
 
 ---
@@ -343,6 +343,7 @@ Web ダッシュボードが変更できるのはギルド管理 namespace（地
 - ホスト GUI API（`/host-gui/*`, `127.0.0.1`, 起動時 Bearer）は Bot 運用者専用。ギルド設定・OAuth・公開ブラウザ UI とは**別系統**
 - Host GUI のログ配信は **Rust 経由の Bearer SSE**（フロントに token を渡さない）と `/logs/history` ポーリング（SSE 接続中は 30 秒ごとの取りこぼし補完、未接続時は 1 秒ごと。応答待ち中は次を送らない）。ライブログは 100ms 単位でまとめて画面へ反映する。WebSocket `/logs` は互換用（`bearer.<token>` のみ）。メッセージ認証 WS は使わない
 - Bot / GUI シャットダウン後に Tauri ウィンドウが残らないよう、**シャットダウンログの flush と短い drain のあと** Python 側が PID 掃討し、Tauri 側の API 断検知終了も併用する（GUI の Shutdown 直後にウィンドウを落とさない）
+- Host GUI の Web タブは表示時だけ子 WebView を出し、cookie 採取後は `about:blank` に戻す。表示同期は再入しない。Watchdog は `/host-gui/api/ping` を使う
 - LLM 画像 URL 取得は `MOMOKA.utilities.url_safety` で SSRF 対策（プライベート IP・リダイレクト再検証・peer IP 確認）
 - 画像生成パラメータは steps/CFG 範囲制限・キュー上限あり。モデルは safetensors のみ
 - 将来のギルド管理者ダッシュボードは Discord OAuth + Manage Guild + `save_guild` のみ。ホスト namespace・shutdown・トークン・ローカルサービスプロキシを載せない
