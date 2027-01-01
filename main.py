@@ -186,11 +186,11 @@ class Momoka(commands.Bot):
         self.config = config
         # ボット識別子（例: "plana", "arona"）
         self.bot_id = bot_id
-        # ボット役割（"primary" or "companion"）
+        # ボット役割（"primary" / "companion" / "tts"）
         self.bot_role = bot_role
         # ペルソナキー（例: "plana", "arona"）
         self.persona_key = persona_key
-        # 表示名（例: "[PLANA]", "[ARONA]"）
+        # 表示名（例: "[PLANA]", "[ARONA]", "[MALKUTH]"）
         self.display_name = display_name
         # Discord ログ出力を有効化するか（primary のみ True）
         self.enable_discord_logging = enable_discord_logging
@@ -523,15 +523,23 @@ class Momoka(commands.Bot):
             loaded_cogs_count
         )
 
-        # companion ボットは同期タイミングをずらす（rate limit 回避）
+        # primary 以外は同期タイミングをずらす（rate limit 回避）
         if self.bot_role == "companion":
-            # 2秒待機して primary の同期を先に行わせる
+            # ARONA は primary の 2 秒後
             await asyncio.sleep(2)
+        elif self.bot_role != "primary":
+            # MALKUTH など第3体はさらに遅らせる
+            await asyncio.sleep(4)
 
         # description 多言語 Translator を sync 前に登録する（name は英語固定）
         try:
             # YAML カタログベースの Translator をセットする
-            await self.tree.set_translator(CommandDescriptionTranslator(self.config))
+            await self.tree.set_translator(
+                CommandDescriptionTranslator(
+                    self.config,
+                    bot_role=self.bot_role,
+                )
+            )
             # 登録成功をログに残す
             logging.info("%s コマンド description Translator を登録しました。", self.display_name)
         except Exception as e:
@@ -861,6 +869,13 @@ COMPANION_COGS = [
     'MOMOKA.utilities.latex_command_cog',
 ]
 
+# Twitch 読み上げ専用ボット（MALKUTH）が読み込む Cog
+TTS_COGS = [
+    'MOMOKA.tts.twitch_tts_cog',
+    'MOMOKA.utilities.guild_events_cog',
+    'MOMOKA.utilities.slash_command_cog',
+]
+
 # ===============================================================
 
 if __name__ == "__main__":
@@ -880,7 +895,11 @@ if __name__ == "__main__":
     print("ホスト GUI の起動を要求しました（詳細は直後のログ）。")
 
     # --- 設定の読み込みとバリデーション ---
-    from MOMOKA.config.loader import load_merged_config, validate_bot_tokens
+    from MOMOKA.config.loader import (
+        get_bot_entry,
+        load_merged_config,
+        validate_bot_tokens,
+    )
     from MOMOKA.bots.registry import registry
     from MOMOKA.llm.concurrency import init_concurrency
     from MOMOKA.services.bgutil_provider import (
@@ -904,7 +923,7 @@ if __name__ == "__main__":
 
     # ボットトークンの存在確認を行う
     try:
-        # PLANA / ARONA のトークンをバリデーションする
+        # PLANA / ARONA / MALKUTH のトークンをバリデーションする
         validate_bot_tokens(merged_config)
         print("INFO: ボットトークンのバリデーションに成功しました。")
     except ValueError as e_token:
@@ -932,13 +951,13 @@ if __name__ == "__main__":
         sys.exit(1)
 
     # --- Discord Intents / AllowedMentions の設定 ---
-    # 両ボット共通の Intents を作成する
+    # 全ボット共通の Intents を作成する
     intents = discord.Intents.default()
     intents.guilds = True
     intents.guild_messages = True
     intents.dm_messages = True
     intents.voice_states = True
-    # Message Content Intent（特権）を明示ON — Developer Portal側も両Botで有効必須
+    # Message Content Intent（特権）を明示ON — Developer Portal側も各Botで有効必須
     intents.message_content = True
     intents.members = False
     intents.presences = False
@@ -1025,6 +1044,42 @@ if __name__ == "__main__":
     registry.register('arona', arona_bot, arona_display)
     print(f"INFO: ARONA ボットを作成し、レジストリへ登録しました。")
 
+    # --- MALKUTH（Twitch 読み上げ専用ボット）の作成 ---
+    # MALKUTH の設定ブロックを取得する（無ければ起動しない）
+    try:
+        malkuth_bot_config = get_bot_entry(merged_config, 'malkuth')
+    except KeyError:
+        print(
+            "CRITICAL: configs/bots_config.yaml に bots.malkuth がありません。"
+            " bots_config.default.yaml の malkuth ブロックを追加してください。"
+        )
+        sys.exit(1)
+    # MALKUTH のトークンを取得する
+    malkuth_token = malkuth_bot_config['token']
+    # ペルソナは読み上げ専用のため LLM では使わないが識別子として保持する
+    malkuth_persona = malkuth_bot_config.get('persona', 'malkuth')
+    # 表示名
+    malkuth_display = malkuth_bot_config.get('display_name', 'MALKUTH')
+
+    # MALKUTH ボットインスタンスを作成する
+    malkuth_bot = Momoka(
+        command_prefix=_command_prefix,
+        intents=intents,
+        help_command=None,
+        allowed_mentions=allowed_mentions,
+        max_messages=message_cache_size,
+        config=merged_config,
+        bot_id='malkuth',
+        bot_role='tts',
+        persona_key=malkuth_persona,
+        display_name=malkuth_display,
+        cogs_to_load=TTS_COGS,
+        enable_discord_logging=False,  # 読み上げ専用は Discord ログ出力しない
+    )
+    # レジストリへ MALKUTH を登録する
+    registry.register('malkuth', malkuth_bot, malkuth_display)
+    print(f"INFO: MALKUTH ボットを作成し、レジストリへ登録しました。")
+
     # GUI 稼働モニタ / シャットダウンボタンから参照できるように PLANA を共有する
     set_bot_ref(plana_bot)
 
@@ -1033,7 +1088,7 @@ if __name__ == "__main__":
     # ===============================================================
     @plana_bot.tree.command(
         name="shutdown",
-        description="Shut down both bots after notifying users (owner only).",
+        description="Shut down all bots after notifying users (owner only).",
     )
     async def shutdown_command(interaction: discord.Interaction):
         # support.developer_user_id のみ許可する（未設定なら誰も不可）
@@ -1051,7 +1106,7 @@ if __name__ == "__main__":
             return
         # シャットダウン開始を応答する
         await interaction.response.send_message(
-            "Shutting down both bots... Active users will be notified.",
+            "Shutting down all bots... Active users will be notified.",
             ephemeral=False,
         )
         # 実行者をログに残す
@@ -1078,9 +1133,9 @@ if __name__ == "__main__":
             ephemeral=False
         )
 
-    # --- 両ボットの起動 ---
+    # --- 全ボットの起動 ---
     async def run_bots():
-        """PLANA と ARONA の両方を並行起動する。"""
+        """PLANA / ARONA / MALKUTH を並行起動する。"""
         try:
             try:
                 # Discord接続前にPO Token Providerを準備する。
@@ -1119,11 +1174,12 @@ if __name__ == "__main__":
                     "until external_services.media_share is configured."
                 )
             # READY 前から /health を上げ、未接続中は 503 を返す
-            await start_health_servers((plana_bot, arona_bot))
-            # 両ボットを並行起動する
+            await start_health_servers((plana_bot, arona_bot, malkuth_bot))
+            # 全ボットを並行起動する
             await asyncio.gather(
                 plana_bot.start(plana_token),
                 arona_bot.start(arona_token),
+                malkuth_bot.start(malkuth_token),
             )
         except Exception as e_run:
             # 実行中のエラーをログに残す
@@ -1132,12 +1188,12 @@ if __name__ == "__main__":
             # 外側の終了コード処理へ失敗を伝える。
             raise
         finally:
-            # キャンセル・Ctrl+Cを含む全経路で両Botを閉じる。
+            # キャンセル・Ctrl+Cを含む全経路で全Botを閉じる。
             logging.info("Shutdown: closing all bots")
             await registry.close_all()
             # close 漏れがあってもヘルスチェック HTTP を止める
             leftover_health = []
-            for bot in (plana_bot, arona_bot):
+            for bot in (plana_bot, arona_bot, malkuth_bot):
                 server = getattr(bot, "health_server", None)
                 if server is not None:
                     leftover_health.append(server)
@@ -1169,7 +1225,7 @@ if __name__ == "__main__":
             except Exception:
                 pass
 
-    # asyncio イベントループで両ボットを起動する
+    # asyncio イベントループで全ボットを起動する
     try:
         asyncio.run(run_bots())
     except KeyboardInterrupt:

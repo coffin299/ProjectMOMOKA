@@ -105,11 +105,19 @@ def _qualified_name_from_data(data: Any) -> str:
 class CommandDescriptionTranslator(app_commands.Translator):
     """YAML カタログに基づき description のみローカライズする Translator。"""
 
-    def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(
+        self,
+        config: Optional[Dict[str, Any]] = None,
+        bot_role: str = "primary",
+    ) -> None:
         # マージ済み bot.config 全体を保持する
         self._config = config or {}
+        # primary / companion / tts。tts は上書きカタログを使う
+        self._bot_role = str(bot_role or "primary")
         # コマンド辞書（qualified_name → エントリ）
         self._commands: Dict[str, Any] = {}
+        # MALKUTH 専用の description 上書き
+        self._tts_bot_commands: Dict[str, Any] = {}
         # フォールバック言語（通常 en）
         self._fallback = "en"
 
@@ -123,18 +131,41 @@ class CommandDescriptionTranslator(app_commands.Translator):
         commands = section.get("commands") or {}
         # dict でなければ空にする
         self._commands = commands if isinstance(commands, dict) else {}
+        # MALKUTH 用の同名コマンド上書き
+        tts_bot_commands = section.get("tts_bot_commands") or {}
+        # dict でなければ空にする
+        self._tts_bot_commands = (
+            tts_bot_commands if isinstance(tts_bot_commands, dict) else {}
+        )
 
     async def unload(self) -> None:
         """Translator 解除時にカタログを捨てる。"""
         # 参照を空にして解放する
         self._commands = {}
+        # 上書きカタログも捨てる
+        self._tts_bot_commands = {}
+
+    def _catalog_entry(self, qname: str) -> Optional[Dict[str, Any]]:
+        """qualified_name のカタログエントリを返す。"""
+        # 読み上げ Bot は同名コマンドの説明を先に見る
+        if self._bot_role == "tts":
+            overlay = self._tts_bot_commands.get(qname)
+            # 上書きがあればそれを使う
+            if isinstance(overlay, dict):
+                return overlay
+        # 通常カタログ
+        entry = self._commands.get(qname)
+        # dict 以外は未登録扱い
+        if not isinstance(entry, dict):
+            return None
+        return entry
 
     def _lookup_command_description(self, qname: str, lang: str) -> Optional[str]:
         """コマンド／Group の description を言語で返す。"""
         # カタログエントリを取得する
-        entry = self._commands.get(qname)
+        entry = self._catalog_entry(qname)
         # 無ければ翻訳なし
-        if not isinstance(entry, dict):
+        if entry is None:
             return None
         # description マップを取る
         desc_map = entry.get("description") or {}
@@ -154,9 +185,9 @@ class CommandDescriptionTranslator(app_commands.Translator):
     ) -> Optional[str]:
         """パラメータ説明を言語で返す。"""
         # カタログエントリを取得する
-        entry = self._commands.get(qname)
+        entry = self._catalog_entry(qname)
         # 無ければ翻訳なし
-        if not isinstance(entry, dict):
+        if entry is None:
             return None
         # options マップを取る
         options = entry.get("options") or {}

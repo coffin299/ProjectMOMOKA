@@ -19,24 +19,26 @@
 
 ## Overview
 
-**MOMOKA** runs **two Discord bots in one process**: **PLANA** (primary) and **ARONA** (companion). Each bot works standalone for LLM chat and music. ARONA is optional; invite it from PLANA's `/help` or `/invite`.
+**MOMOKA** runs **three Discord bots in one process**: **PLANA** (primary), **ARONA** (companion), and **MALKUTH** (Twitch chat read-aloud). PLANA and ARONA each work standalone for LLM chat and music. ARONA and MALKUTH are optional; invite them from `/help` or `/invite`.
 
-### Dual Bot
+### Triple Bot
 
 | Bot | Role | Invite |
 |-----|------|--------|
-| **PLANA** | Primary — LLM, music, TTS, images, notifications, trackers, party LFG, Link Fix, utilities | [Invite](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
-| **ARONA** | Companion — LLM, music, utilities. TTS/images/notifications/trackers/party/Link Fix redirect to PLANA | Optional via PLANA /help / /invite |
+| **PLANA** | Primary — LLM, music, Discord TTS, images, notifications, trackers, party LFG, Link Fix, utilities | [Invite](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
+| **ARONA** | Companion — LLM, music, utilities. TTS/images/notifications/trackers/party/Link Fix redirect to PLANA | Optional via `/help` / `/invite` |
+| **MALKUTH** | Twitch chat read-aloud only. May share a VC with PLANA / ARONA | Optional via `/help` / `/invite`. Create a separate Discord Application |
 
-- Create **two Discord Applications** and enable **Message Content Intent** on both
+- Create **three Discord Applications** and enable **Message Content Intent** on PLANA and ARONA. MALKUTH mainly uses slash commands and voice
 - The old root `config.yaml` / `config.default.yaml` are **not used** (no compatibility)
 
 ### Features
 
 - 🤖 **Multi-model AI chat** — OpenAI, Google Gemini, NVIDIA NIM, OpenRouter, Numes, KoboldCPP, and more
 - 🧭 **Agent router** — Auto-dispatch to conversation / coding / command
-- 🎵 **Music playback** — YouTube, Spotify, NicoNico, and more (both bots)
-- 🎨 **Image generation / TTS / notifications / trackers / party LFG** — **PLANA only**
+- 🎵 **Music playback** — YouTube, Spotify, NicoNico, and more (PLANA / ARONA)
+- 🎨 **Image generation / Discord TTS / notifications / trackers / party LFG** — **PLANA only**
+- 🔊 **Twitch chat read-aloud** — **MALKUTH only** (may share a VC with PLANA / ARONA)
 - 🔗 **Link Fix** — Suppress original social embeds and quote-replace via fixer proxies (`/linkfix`, **PLANA only**)
 - 🎲 **Utilities** — `/help` (🇯🇵/🇺🇸 + paging; user→guild→app→en), `/language user|guild` (UI language override), `/invite` (Components V2), `/updates` (Components V2, 5 per page), `/ping`, `/latex`, media download (`/download_video` / `/download_audio`, Components V2), and more
 
@@ -68,10 +70,10 @@ Mention `@PLANA` or `@ARONA` to chat. **In DMs, no mention is required** — pla
 
 ### 2. Music Playback
 
-Both bots can play in voice channels (queue, loop, shuffle, etc.).
+PLANA and ARONA can play in voice channels (queue, loop, shuffle, etc.).
 On stream failures (HTTP 403 / NO audio / YouTube bot challenges / SABR missing audio URLs, etc.), an error panel is shown and `current_track` is cleared so the next `/play` is not stuck. YouTube extraction succeeds only when the selected audio format has a real URL. When a PO Token provider is active, cookie-less yt-dlp default clients are tried first. Pipe failures retry the same track with up to 3 client/cookie combinations (`mweb` + cookies is skipped). After 3 consecutive NO audio failures, queue consumption stops and the remaining queue is kept until the next `/play` (not applied to NicoNico and other non-YouTube sources). If pipe-side yt-dlp exits first, empty FFmpeg waits are aborted and the process tree is reaped before retry.
 If a long track (often 1h+) is cut mid-stream by CDN/pipe expiry, the bot does **not** treat it as queue end / VC leave: it auto-resumes the same track from the current position up to 5 times (YouTube pipe uses `--download-sections` for mid-track resume).
-They **cannot share the same VC at once** (load control): if one bot is already connected, the other is refused. If both are already in the same channel, **ARONA (companion) disconnects** and PLANA stays.
+PLANA and ARONA **cannot share the same VC at once** (load control): if one bot is already connected, the other is refused. If both are already in the same channel, **ARONA (companion) disconnects** and PLANA stays. MALKUTH may share that VC.
 
 The PCM mixer (`AudioMixer`) uses NumPy vectorized add/clip so music and TTS can share one VC with lower CPU cost. YouTube JS challenge solvers (Deno / Node) are capped at a 1024MB V8 heap and killed with their process tree on skip or stop, so Deno is not left running after the parent exits.
 
@@ -85,13 +87,15 @@ Default provider is **Modal T4** (`provider: modal`) with Shiitake-Mix v2.0. Ill
 
 Requests on ARONA are redirected to PLANA.
 
-### 4. Text-to-Speech (PLANA only)
+### 4. Text-to-Speech
 
-Integrated [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) (vendored: `third_party/style_bert_vits2/`, wrapper: `MOMOKA/generator/tts/`). Models under `models/tts-models/`. See `NOTICE`.
+Integrated [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) (vendored: `third_party/style_bert_vits2/`, wrapper: `MOMOKA/generator/tts/`). Models under `models/tts-models/`. See `NOTICE`. PLANA and MALKUTH share one synthesizer worker in the same process so VRAM is not doubled. By default the worker starts at bot launch, runs a dummy synthesis, and keeps the model resident in VRAM (`tts.preload_on_startup: true`).
 
 English words are converted to katakana with [kanalizer](https://github.com/VOICEVOX/kanalizer) before synthesis (single letters / all-caps stay letter-by-letter). Applied in the TTS worker after the user dictionary.
 
-Twitch chat read-aloud uses `/tts_setting` to link a Discord user to Twitch channels. When a linked user is in VC and a linked channel is live, the bot auto-joins and reads chat. Occupancy checks use `voice_states`, so the bot stays even when Members Intent is off and a human is uncached. The monitor loop reconnects Twitch IRC after drops.
+**Discord TTS (PLANA):** `/say`, `/speech`, and `/tts join` (channel read-aloud). While music is playing, TTS is mixed on the same mixer.
+
+**Twitch chat read-aloud (MALKUTH):** `/tts_setting` links a Discord user to Twitch channels. When a linked user is in VC and a linked channel is live, MALKUTH auto-joins and reads chat. Occupancy checks use `voice_states`, so the bot stays even when Members Intent is off and a human is uncached. Other MOMOKA bots in the VC are not counted as humans. The monitor loop reconnects Twitch IRC after drops. MALKUTH may share a VC with PLANA / ARONA; Discord mixes the two voice streams.
 
 ### 5. Game Trackers (PLANA only)
 
@@ -167,8 +171,8 @@ Recommended: rate-limit `/d/*` on Cloudflare. Do not force Cloudflare Access log
 
 - **Python 3.11.x** (required; 3.10 / 3.12+ not supported)
 - **Node.js 20+** (required to build and run the bundled BgUtils PO Token Provider)
-- Discord bot tokens for PLANA and ARONA
-- **Message Content Intent** enabled on both applications
+- Discord bot tokens for PLANA, ARONA, and MALKUTH
+- **Message Content Intent** enabled on the PLANA and ARONA applications
 - API keys as needed
 - (Optional) Netscape-format `youtube_cookies.txt` in the project root
 
@@ -212,13 +216,13 @@ Recommended: rate-limit `/d/*` on Cloudflare. Do not force Cloudflare Access log
    pip install -r requirements.txt
    python main.py
    ```
-   On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / **Status** / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC, LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. **Status** shows PLANA / ARONA `/health` state and monitor URLs. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API (plus manual “YT / Nico cookie save” buttons). If embedding fails, a separate login window is opened. The WebView is hidden when not selected, and after cookie harvest it returns to `about:blank` so YouTube is not left resident (this avoids freezing the main Host GUI). Opening the Host API URL in a normal browser will not drive the Web tab — use the Host GUI from `startMOMOKA.bat`. Rebuild after `GUI_BUILD_ID` changes.  
-   Log colors: `[USER_INPUT]` yellow-green, `[LLM_RESPONSE]` cyan, `[GUILD_EVENT]` blue; `[PLANA]` / `[ARONA]` tag colors unchanged. `[LLM_RESPONSE]` includes `requester_id=<Discord user id>` for search.  
+   On start, the **Tauri 2 + Svelte** host GUI (Discord dark, WebView2) opens. Sidebar: Overview / **Status** / Web / General / LLM / TTS+Music / Error / **Log management**. Overview shows Active VC (MALKUTH Twitch read-aloud is shown in green), LLM I/O summary + average latency, joined servers (name/id only), join/leave, ping/uptime. **Status** shows PLANA / ARONA / MALKUTH `/health` state and monitor URLs. Panels scroll independently. The Web tab embeds a WebView for YouTube / Niconico login and cookie export to the Host API (plus manual “YT / Nico cookie save” buttons). If embedding fails, a separate login window is opened. The WebView is hidden when not selected, and after cookie harvest it returns to `about:blank` so YouTube is not left resident (this avoids freezing the main Host GUI). Opening the Host API URL in a normal browser will not drive the Web tab — use the Host GUI from `startMOMOKA.bat`. Rebuild after `GUI_BUILD_ID` changes.  
+   Log colors: `[USER_INPUT]` yellow-green, `[LLM_RESPONSE]` cyan, `[GUILD_EVENT]` blue; `[PLANA]` / `[ARONA]` / `[MALKUTH]` tag colors unchanged. `[LLM_RESPONSE]` includes `requester_id=<Discord user id>` for search.  
    API binds `127.0.0.1` only with a startup Bearer token (**not** the future guild-admin web dashboard; do not expose in a browser).  
    All logs append to `data/momoka_gui.txt` and `data/momoka_gui.log`, each rotating at **10MB × 5**. On start the GUI restores up to **10000 lines** from the `.log` tail (with a byte cap). Clear affects the UI only. The process emits a `[MEM]` snapshot every 5 minutes (RSS, child processes, conversation/memory counts, disk usage).
    **Log management** panel: search logs and DB (`speech_auto_join_users` / VC restart-session `requester_id`) by Discord user ID. Logs: mask selected/all (keep timestamp only in `.log`/`.txt`). DB: hard-delete selected/all. APIs: `GET /privacy/search`, `POST /privacy/logs/mask`, `POST /privacy/db/delete`.  
    On first run, `startMOMOKA.bat` auto-builds `gui-tauri` when the binary is missing, or when `gui-tauri/GUI_BUILD_ID` differs from the installed release stamp. It also prepends common cargo/npm PATH locations. Requires Rust, Node, and VS Build Tools; if missing, warns and continues without the GUI. `gui-tauri.exe` is gitignored, so other PCs must build locally. The Host GUI UI is served by FastAPI from `gui-tauri/build`; Tauri navigates to `http://127.0.0.1:<port>/?t=<token>` and loads metrics over HTTP `/snapshot` (EventSource for logs). Only the Web tab uses Tauri IPC. StatusBar `api` shows failures. Lifetime uses Job Object, parent PID, and an API watchdog on `/host-gui/api/ping`. HTTP fetches abort after 8 seconds. Leftover Host Tauri is stopped first. Bot still runs if the GUI build fails.  
-   Code: `MOMOKA/GUI/` + `gui-tauri/`. Status **Servers** is PLANA only; **VC / LLM** combine PLANA + ARONA.
+   Code: `MOMOKA/GUI/` + `gui-tauri/`. Status **Servers** is PLANA only; **VC** combines PLANA / ARONA music sessions and MALKUTH read-aloud sessions; **LLM** combines PLANA + ARONA.
 
    On first run, `startMOMOKA.bat` runs `npm ci` and builds the bundled
    Provider v1.3.1. MOMOKA starts it before the bots, checks `/ping`, and
@@ -236,10 +240,10 @@ Settings live under `configs/` as category YAML files. Each key is documented wi
 
 | File | Purpose |
 |------|---------|
-| `bots_config.yaml` | PLANA/ARONA tokens, invites, roles |
+| `bots_config.yaml` | PLANA/ARONA/MALKUTH tokens, invites, roles |
 | `llm_config.yaml` | Models, provider API keys, personas |
 | `music_config.yaml` | Volume, queue, cookie path, etc. |
-| `tts_config.yaml` | TTS models (PLANA) |
+| `tts_config.yaml` | TTS models (shared by PLANA Discord TTS and MALKUTH Twitch read-aloud) |
 | `images_config.yaml` | Image generation (PLANA) |
 | `notifications_config.yaml` | Earthquake / Twitch (PLANA) |
 | `tracker_config.yaml` | Game stats (PLANA) |
@@ -249,12 +253,12 @@ Settings live under `configs/` as category YAML files. Each key is documented wi
 | `count_config.yaml` | Server-count posting to bot lists (top.gg, Void Bots, DEL, etc., PLANA) |
 | `utilities_config.yaml` | Utilities |
 | `core_config.yaml` | Shared core settings (`presence.activity_type` / `presence.status` / `presence.status_rotation`; placeholders `{guild_count}` `{version}` `{build_date}` `{status_version}`). `memory_monitor` sets the periodic RSS log interval and optional tracemalloc |
-| `health_check_config.yaml` | PLANA / ARONA HTTP `/health` bind, ports, and public URL |
+| `health_check_config.yaml` | PLANA / ARONA / MALKUTH HTTP `/health` bind, ports, and public URL |
 | `commands_i18n_config.default.yaml` | Slash command description i18n catalog (loaded directly; no runtime copy) |
 
 ### Health check (UptimeRobot)
 
-PLANA and ARONA run in **one process**. Each bot serves an independent HTTP `/health` that reports **Discord Gateway connectivity**, not merely process liveness. Settings live in `configs/health_check_config.yaml`.
+PLANA, ARONA, and MALKUTH run in **one process**. Each bot serves an independent HTTP `/health` that reports **Discord Gateway connectivity**, not merely process liveness. Settings live in `configs/health_check_config.yaml`.
 
 | Item | Spec |
 |------|------|
@@ -263,7 +267,7 @@ PLANA and ARONA run in **one process**. Each bot serves an independent HTTP `/he
 | Healthy | HTTP 200 `{"status":"ok","service":"PLANA"}` |
 | Unhealthy | HTTP 503 `{"status":"down","service":"PLANA"}` |
 | Default bind | `0.0.0.0` |
-| Default ports | PLANA `8080` / ARONA `8081` |
+| Default ports | PLANA `8080` / ARONA `8081` / MALKUTH `8082` |
 
 HTTP 200 requires: initialization complete, `is_ready()`, not closed, Gateway connected, and a responsive event loop. The endpoint returns 503 before READY and while the Gateway is reconnecting. After process exit the HTTP server is gone, so external monitors see a connection failure.
 
@@ -279,10 +283,13 @@ health_check:
   arona:
     port: 8081
     public_url: ''
+  malkuth:
+    port: 8082
+    public_url: ''
 ```
 
 - `health_check.enabled: false` skips the HTTP server
-- Keep ports separate via `health_check.plana.port` / `health_check.arona.port`
+- Keep ports separate via `health_check.plana.port` / `health_check.arona.port` / `health_check.malkuth.port`
 - Responses never include tokens, exceptions, or host details
 - Per-request access logs are omitted; Gateway connect/disconnect/reconnect, health transitions, and HTTP start/stop/bind failures are logged
 - On first READY the monitor URL is written to logs. If PLANA Discord log channels are configured, the same line is delivered there as a startup notice
@@ -293,6 +300,7 @@ UptimeRobot example (5-minute interval, any non-200 is down, Discord webhook on 
 
 - PLANA: `http://YOUR_PUBLIC_HOST:8080/health`
 - ARONA: `http://YOUR_PUBLIC_HOST:8081/health`
+- MALKUTH: `http://YOUR_PUBLIC_HOST:8082/health`
 
 Public access needs firewall/router port forwarding or a reverse proxy. Prefer HTTPS. This is separate from the Host GUI API (`127.0.0.1`).
 
@@ -361,6 +369,8 @@ bots:
     token: YOUR_PLANA_BOT_TOKEN
   arona:
     token: YOUR_ARONA_BOT_TOKEN
+  malkuth:
+    token: YOUR_MALKUTH_BOT_TOKEN
 ```
 
 #### LLM (`llm_config.yaml`)
@@ -394,7 +404,7 @@ llm:
 #### Images / TTS / Music
 
 - Images: `configs/image_generator_config.yaml` — `provider: modal` (default, Illustrious-XL on a Modal T4) or `provider: local` with weights at `models/image-models/<name>/<name>.safetensors`
-- TTS: `models/tts-models/` + `tts_config.yaml` (`bert_dtype: fp16` on CUDA by default; features cast back to fp32 before the acoustic model)
+- TTS: `models/tts-models/` + `tts_config.yaml` (`bert_dtype: fp16` on CUDA by default; features cast back to fp32 before the acoustic model; `preload_on_startup: true` loads the model at boot)
 - Music: `music_config.yaml` (`default_volume`, `max_queue_size`, `max_guilds`, cookie path, etc.)
 
 ---
@@ -413,7 +423,7 @@ llm:
 | `/memory clear` | Clear your personal memory |
 | `/clear_history` | Reset history |
 | `/switch-models` | Per-channel model |
-| `/hotreload_llm_apikeys_and_models` | Reload `configs/llm_config.yaml` and apply API keys / models to both bots without restart (bot operators only: `admin_user_ids` or `support.developer_user_id`) |
+| `/hotreload_llm_apikeys_and_models` | Reload `configs/llm_config.yaml` and apply API keys / models to PLANA and ARONA without restart (bot operators only: `admin_user_ids` or `support.developer_user_id`) |
 
 \* `debate` / `cross_check` / `feedback` are LLM tools (multi-round debate + judge / light 3-step check / developer feedback form).
 \* `max_tool_iterations` (default 5) caps tool round-trips; if exceeded, the bot generates a final answer from existing tool results without further tools.
@@ -447,12 +457,21 @@ Music messages are sent `@silent` (suppress notifications) by default.
 | Command | Description |
 |---------|-------------|
 | `/say <text>` | Speak text |
-| `/tts join` | Join VC and enable read-aloud for the command channel until leave (shares music mixer). Also starts Twitch chat read-aloud when linked |
-| `/tts_setting` | Link a Discord user to Twitch channels |
-| `/tts autojoin` `/tts stop` `/tts leave` `/tts status` `/tts skip` | Twitch read-aloud auto-join, stop, status, and skip |
+| `/tts join` | Join VC and enable read-aloud for the command channel until leave (shares music mixer). Twitch read-aloud is on MALKUTH |
+| `/tts leave` | Stop channel read-aloud and leave the voice channel |
 | `/speech enable` `/speech disable` | Enable / disable channel read-aloud |
 | `/tts volume` | TTS volume |
-| `/tts-help` | TTS help |
+| `/dictionary` | Read-aloud dictionary |
+
+### Twitch chat read-aloud (MALKUTH)
+
+| Command | Description |
+|---------|-------------|
+| `/tts_setting` | Link a Discord user to Twitch channels |
+| `/tts join` | Join VC and start Twitch read-aloud when linked |
+| `/tts autojoin` `/tts stop` `/tts leave` `/tts status` `/tts skip` | Auto-join, stop, status, and skip |
+| `/tts volume` | TTS volume |
+| `/dictionary` | Read-aloud dictionary |
 
 ### Game Trackers (PLANA)
 
@@ -493,7 +512,7 @@ Music messages are sent `@silent` (suppress notifications) by default.
 | `/help` | Help (Components V2; user→guild→app→en initial language; 🇯🇵/🇺🇸 toggle + paging) |
 | `/language user` | Override your UI language (`ja` / `en` / `auto`; persisted) |
 | `/language guild` | Override server-wide UI language (`ja` / `en` / `auto`; Manage Server; persisted) |
-| `/invite` | PLANA / ARONA invites (Components V2; user→guild→app→en) |
+| `/invite` | PLANA / ARONA / MALKUTH invites (Components V2; user→guild→app→en) |
 | `/updates` | GitHub commit history (Components V2; fetch all; 5 per page; first/prev/next/last) |
 | `/download_video` `/download_audio` | Media download (Components V2, Tunnel temporary share, ~10 min expiry) |
 | `/ping` `/serverinfo` `/userinfo` `/avatar` | Info (`/ping` shows Gateway + Voice WebSocket) |
@@ -518,7 +537,7 @@ Set `api_key1`, `api_key2`, … per provider in `llm_config.yaml`. On rate limit
 ### Music
 
 Up to 10,000 queued tracks, loop modes, volume 0–200%, auto-leave when the queue finishes, auto-leave when the VC is empty. Mid-stream cuts on long tracks resume in place instead of leaving the VC. While playing, the voice channel status is synced as `NowPlaying - track title` (if a user edits it manually, the bot stops updating; requires **Set Voice Channel Status** permission; missing permission logs once at INFO then suppresses further updates).
-**No shared VC:** PLANA and ARONA cannot connect to the same voice channel at once. If they already coexist, ARONA disconnects and PLANA stays.
+**No shared VC:** PLANA and ARONA cannot connect to the same voice channel at once. If they already coexist, ARONA disconnects and PLANA stays. MALKUTH may share a VC with PLANA or ARONA.
 
 **Graceful restart resilience:** On `/shutdown`, GUI shutdown, or Ctrl+C, active VC playback (position + queue) is saved to `vc_playback_sessions` in `data/momoka.db`, then restored after startup (re-join). **Resume always starts the current track from 0s** (mid-track `-ss` with yt-dlp pipe often hits NO-audio within the startup grace window). The row is deleted once playback starts successfully. Transient misses (guild/channel not cached yet, connect timeout) keep the row and leave the restore flag unset for retry. Hard kills/crashes are out of scope. LLM replies are not auto-resumed; in-flight messages are overwritten with a restart notice and users should re-mention. Support links come from `utilities_config.yaml` (`support.discord_invite_url`, `developer_user_id`, etc.).
 
@@ -569,13 +588,13 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 ### Health check returns 503 or connection fails
 
 1. 503 is expected right after start and during Gateway reconnect; confirm it returns 200 after READY / RESUME
-2. PLANA uses `8080` and ARONA uses `8081`. Change ports in `configs/health_check_config.yaml`
+2. PLANA uses `8080`, ARONA uses `8081`, and MALKUTH uses `8082`. Change ports in `configs/health_check_config.yaml`
 3. `health check server failed to start` in logs means bind failed (for example a port clash); the bot itself keeps running
 4. After process exit the port refuses connections. Configure UptimeRobot to treat any non-200 as down
 
 ### Bot won't start
 
-1. Check `bots.plana.token` / `bots.arona.token` in `configs/bots_config.yaml`
+1. Check `bots.plana.token` / `bots.arona.token` / `bots.malkuth.token` in `configs/bots_config.yaml`. If `bots.malkuth` is missing, copy the block from `bots_config.default.yaml`
 2. Confirm Python 3.11.x
 3. Confirm dependencies are installed
 4. A root `config.yaml` alone will not work — use `configs/`
@@ -583,7 +602,7 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 ### AI doesn't respond
 
 1. Check API keys in `configs/llm_config.yaml`
-2. Enable **Message Content Intent** on both applications
+2. Enable **Message Content Intent** on the PLANA and ARONA applications
 3. Confirm the selected model is available
 
 
@@ -602,11 +621,12 @@ Receives JMA-sourced alerts via [P2P Quake JSON API v2 / WebSocket](https://www.
 
 ### Twitch chat read-aloud does not start or stops immediately
 
-1. Confirm `/tts_setting` has linked the Discord user to the Twitch channel
+1. Invite **MALKUTH** and run `/tts_setting` on MALKUTH (PLANA no longer has this command)
 2. Confirm the linked user is in VC and the channel is live (`/tts autojoin` OFF disables auto-join)
 3. Check `/tts status` for the session and queue size
 4. Look for `Twitch IRC` / `Could not query Twitch live status` in logs. IRC reconnects automatically after drops
 5. After a bot restart, a live linked user still in VC should be rejoined within about 15 seconds
+6. If `bots.malkuth.token` is still a placeholder, the whole process will not start
 
 ### Image generation fails
 

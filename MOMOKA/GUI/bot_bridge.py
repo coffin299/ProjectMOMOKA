@@ -14,6 +14,7 @@ _ready_at: Optional[float] = None
 # Cog 名は文字列定数（llm_cog / music_cog の import 循環を避ける）
 _MUSIC_COG_NAME = "music_cog"
 _LLM_COG_NAME = "llm"
+_TWITCH_TTS_COG_NAME = "twitch_tts_cog"
 
 # Bot ループ上で実行する同期コールの戻り値型
 T = TypeVar("T")
@@ -122,6 +123,13 @@ def purge_user_runtime(user_id: int) -> Dict[str, Any]:
                 result["tts"] += int(tts.purge_user_runtime(uid) or 0)
             except Exception:
                 pass
+        # Twitch 読み上げ Bot
+        twitch_tts = target.get_cog("twitch_tts_cog")
+        if twitch_tts is not None and hasattr(twitch_tts, "purge_user_runtime"):
+            try:
+                result["tts"] += int(twitch_tts.purge_user_runtime(uid) or 0)
+            except Exception:
+                pass
         # Music
         music = target.get_cog(_MUSIC_COG_NAME)
         if music is not None and hasattr(music, "purge_user_runtime"):
@@ -160,12 +168,43 @@ def _aggregate_cog_metric_unlocked(cog_name: str, method_name: str) -> Optional[
         # メトリクスを加算する
         total += int(getattr(cog, method_name)())
         found = True
+    # 音楽 Cog が無い Bot（MALKUTH）は接続中 VC を足す
+    extra_vc = 0
+    # 音楽件数を取っているときだけ加算する
+    if cog_name == _MUSIC_COG_NAME and method_name == "get_active_vc_guild_count":
+        extra_vc = _count_non_music_voice_unlocked()
+        # 音楽側が未準備でも MALKUTH 接続があれば数を出す
+        if extra_vc:
+            found = True
+            total += extra_vc
     # 1 件も取れなければ None（GUI は "-" 表示）
     return total if found else None
 
 
+def _count_non_music_voice_unlocked() -> int:
+    """音楽 Cog を持たない Bot の接続中 VC 数を返す。"""
+    # 循環 import 回避
+    from MOMOKA.bots.registry import registry
+
+    # 合算
+    total = 0
+    # 登録 Bot を走査する
+    for _bot_id, bot, _display in registry.iter_entries():
+        # 切断済みはスキップ
+        if bot.is_closed():
+            continue
+        # 音楽 Cog がある Bot は二重計上しない
+        if bot.get_cog(_MUSIC_COG_NAME) is not None:
+            continue
+        # 接続中 VoiceClient を数える
+        for voice_client in list(getattr(bot, "voice_clients", []) or []):
+            if voice_client is not None and voice_client.is_connected():
+                total += 1
+    return total
+
+
 def aggregate_cog_metric(cog_name: str, method_name: str) -> Optional[int]:
-    """全 Bot（PLANA + ARONA）の Cog メトリクスを合算する。"""
+    """全 Bot の Cog メトリクスを合算する。"""
     try:
         # Bot ループ上でスナップショット
         return _call_on_bot_loop(
@@ -277,34 +316,82 @@ def _get_active_vc_snapshots_unlocked() -> List[Dict[str, Any]]:
         # 切断済みはスキップ
         if bot.is_closed():
             continue
-        # Music Cog を取る
-        cog = bot.get_cog(_MUSIC_COG_NAME)
-        # スナップショット API が無ければ次へ
-        if cog is None or not hasattr(cog, "get_active_vc_snapshots"):
-            continue
         # 表示ラベル（plana→PLANA）
         label = (display or bot_id or "").upper()
         if bot_id == "plana":
             label = "PLANA"
         elif bot_id == "arona":
             label = "ARONA"
-        # ギルド単位行を取り出す
-        for row in cog.get_active_vc_snapshots():
-            # ギルド ID
-            gid = row.get("guild_id")
-            # 重複キー
+        elif bot_id == "malkuth":
+            label = "MALKUTH"
+        # Music Cog を取る
+        cog = bot.get_cog(_MUSIC_COG_NAME)
+        # 音楽スナップショットがあればそれを使う
+        if cog is not None and hasattr(cog, "get_active_vc_snapshots"):
+            for row in cog.get_active_vc_snapshots():
+                # ギルド ID
+                gid = row.get("guild_id")
+                # 重複キー
+                key = (bot_id, gid)
+                # 同一 Bot×ギルドは1件だけ
+                if key in seen:
+                    continue
+                # 記録
+                seen.add(key)
+                # どの Bot 由来かを付与する
+                item = dict(row)
+                item["bot_id"] = bot_id
+                item["bot_display"] = display
+                item["bot_label"] = label
+                rows.append(item)
+            continue
+        # Twitch 読み上げ Cog があればそのスナップショットを使う
+        twitch_cog = bot.get_cog(_TWITCH_TTS_COG_NAME)
+        if twitch_cog is not None and hasattr(twitch_cog, "get_active_vc_snapshots"):
+            for row in twitch_cog.get_active_vc_snapshots():
+                # ギルド ID
+                gid = row.get("guild_id")
+                # 重複キー
+                key = (bot_id, gid)
+                # 同一 Bot×ギルドは1件だけ
+                if key in seen:
+                    continue
+                # 記録
+                seen.add(key)
+                # どの Bot 由来かを付与する
+                item = dict(row)
+                item["bot_id"] = bot_id
+                item["bot_display"] = display
+                item["bot_label"] = label
+                rows.append(item)
+            continue
+        # 音楽も読み上げ Cog も無い Bot は VoiceClient から拾う
+        for voice_client in list(getattr(bot, "voice_clients", []) or []):
+            # 切断済みはスキップ
+            if voice_client is None or not voice_client.is_connected():
+                continue
+            # チャンネル
+            channel = getattr(voice_client, "channel", None)
+            guild = getattr(voice_client, "guild", None)
+            if channel is None or guild is None:
+                continue
+            gid = guild.id
             key = (bot_id, gid)
-            # 同一 Bot×ギルドは1件だけ
             if key in seen:
                 continue
-            # 記録
             seen.add(key)
-            # どの Bot 由来かを付与する
-            item = dict(row)
-            item["bot_id"] = bot_id
-            item["bot_display"] = display
-            item["bot_label"] = label
-            rows.append(item)
+            rows.append(
+                {
+                    "guild_id": gid,
+                    "guild_name": guild.name,
+                    "title": channel.name,
+                    "paused": False,
+                    "queue_size": 0,
+                    "bot_id": bot_id,
+                    "bot_display": display,
+                    "bot_label": label,
+                }
+            )
     # Bot 名 → ギルド名で見やすく並べる
     rows.sort(
         key=lambda r: (
@@ -319,7 +406,7 @@ def _get_active_vc_snapshots_unlocked() -> List[Dict[str, Any]]:
 def get_active_vc_snapshots() -> List[Dict[str, Any]]:
     """全 Bot の Active VC スナップショットを合算する。
 
-    (bot_id, guild_id) で重複除去。bot_label に PLANA/ARONA を付与。
+    (bot_id, guild_id) で重複除去。bot_label に PLANA/ARONA/MALKUTH を付与。
     """
     try:
         return _call_on_bot_loop(_get_active_vc_snapshots_unlocked)

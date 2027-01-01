@@ -85,25 +85,35 @@ class HealthCheckConfigTests(unittest.TestCase):
         arona = load_health_check_config(
             _make_bot(bot_id="arona", display_name="ARONA")
         )
+        malkuth = load_health_check_config(
+            _make_bot(bot_id="malkuth", display_name="MALKUTH")
+        )
         self.assertTrue(plana.enabled)
         self.assertEqual(plana.host, "0.0.0.0")
         self.assertEqual(plana.port, 8080)
         self.assertEqual(arona.port, 8081)
+        self.assertEqual(malkuth.port, 8082)
         self.assertNotEqual(plana.port, arona.port)
+        self.assertNotEqual(arona.port, malkuth.port)
 
     def test_yaml_ports_are_per_bot(self) -> None:
         cfg = {
             "health_check": {
                 "plana": {"port": 18080},
                 "arona": {"port": 18081},
+                "malkuth": {"port": 18082},
             }
         }
         plana = load_health_check_config(_make_bot(bot_id="plana", config=cfg))
         arona = load_health_check_config(
             _make_bot(bot_id="arona", display_name="ARONA", config=cfg)
         )
+        malkuth = load_health_check_config(
+            _make_bot(bot_id="malkuth", display_name="MALKUTH", config=cfg)
+        )
         self.assertEqual(plana.port, 18080)
         self.assertEqual(arona.port, 18081)
+        self.assertEqual(malkuth.port, 18082)
 
     def test_disabled_flag(self) -> None:
         cfg = load_health_check_config(
@@ -122,8 +132,12 @@ class HealthCheckConfigTests(unittest.TestCase):
         arona = load_health_check_config(
             _make_bot(bot_id="arona", display_name="ARONA", config=cfg)
         )
+        malkuth = load_health_check_config(
+            _make_bot(bot_id="malkuth", display_name="MALKUTH", config=cfg)
+        )
         self.assertEqual(plana.public_url, "https://monitor.example.com:8080/health")
         self.assertEqual(arona.public_url, "https://monitor.example.com:8081/health")
+        self.assertEqual(malkuth.public_url, "https://monitor.example.com:8082/health")
         self.assertEqual(plana.local_url, "http://127.0.0.1:8080/health")
 
 

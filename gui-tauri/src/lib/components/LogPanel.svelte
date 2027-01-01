@@ -55,11 +55,12 @@
     return `level-${lv}`;
   }
 
-  function splitTags(message: string): { text: string; tag?: "PLANA" | "ARONA" }[] {
-    const parts = message.split(/(\[PLANA\]|\[ARONA\])/g);
+  function splitTags(message: string): { text: string; tag?: "PLANA" | "ARONA" | "MALKUTH" }[] {
+    const parts = message.split(/(\[PLANA\]|\[ARONA\]|\[MALKUTH\])/g);
     return parts.filter(Boolean).map((p) => {
       if (p === "[PLANA]") return { text: p, tag: "PLANA" as const };
       if (p === "[ARONA]") return { text: p, tag: "ARONA" as const };
+      if (p === "[MALKUTH]") return { text: p, tag: "MALKUTH" as const };
       return { text: p };
     });
   }
@@ -107,6 +108,8 @@
             <span class="tag-plana">{part.text}</span>
           {:else if part.tag === "ARONA"}
             <span class="tag-arona">{part.text}</span>
+          {:else if part.tag === "MALKUTH"}
+            <span class="tag-malkuth">{part.text}</span>
           {:else}
             <span>{part.text}</span>
           {/if}

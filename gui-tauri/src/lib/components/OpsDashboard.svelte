@@ -32,7 +32,12 @@
       : "0"
   );
   const vcDep = $derived(
-    `${vc.length}:${vc.map((v) => `${v.bot_id}-${v.guild_id}`).join(",")}`
+    `${vc.length}:${vc
+      .map(
+        (v) =>
+          `${v.bot_id}-${v.guild_id}-${v.activity ?? ""}-${v.queue_size}-${v.status_text ?? ""}`
+      )
+      .join(",")}`
   );
   const guildDep = $derived(`${guilds.length}:${guilds[0]?.id ?? ""}`);
 
@@ -68,15 +73,28 @@
         {#each vc as row (`${row.bot_id}-${row.guild_id}`)}
           <div class="row">
             <div>
-              <span class={row.bot_label === "ARONA" ? "tag-arona" : "tag-plana"}>
+              <span class={row.bot_label === "ARONA" ? "tag-arona" : row.bot_label === "MALKUTH" ? "tag-malkuth" : "tag-plana"}>
                 [{row.bot_label || row.bot_id?.toUpperCase() || "?"}]
               </span>
               {row.guild_name}
             </div>
-            <div class="muted">
-              nowplaying {row.title || "-"}{row.paused ? " (paused)" : ""} · queue
-              {row.queue_size}
-            </div>
+            {#if row.activity === "twitch_tts"}
+              <div class="twitch-reading">
+                {row.status_text || "MALKUTH Twitch読み上げ中"}
+                {#if row.queue_size > 0}
+                  · queue {row.queue_size}
+                {/if}
+              </div>
+            {:else if row.bot_id === "malkuth"}
+              <div class="muted">
+                {row.status_text || "VC接続中"} · {row.title || "-"}
+              </div>
+            {:else}
+              <div class="muted">
+                nowplaying {row.title || "-"}{row.paused ? " (paused)" : ""} · queue
+                {row.queue_size}
+              </div>
+            {/if}
           </div>
         {/each}
       {/if}
@@ -118,7 +136,8 @@
       <div class="muted" style="margin-bottom: 8px">
         uptime {uptime} · PLANA
         {alive?.plana ? "up" : alive?.plana === false ? "down" : "-"} · ARONA
-        {alive?.arona ? "up" : alive?.arona === false ? "down" : "-"}
+        {alive?.arona ? "up" : alive?.arona === false ? "down" : "-"} · MALKUTH
+        {alive?.malkuth ? "up" : alive?.malkuth === false ? "down" : "-"}
       </div>
       {#if eventRows.length === 0}
         <div class="muted">No join/leave events this session</div>

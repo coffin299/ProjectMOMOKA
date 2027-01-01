@@ -1,4 +1,4 @@
-# Bot レジストリ: PLANA / ARONA Client の登録と相互参照。
+# Bot レジストリ: PLANA / ARONA / MALKUTH Client の登録と相互参照。
 from __future__ import annotations
 
 import logging

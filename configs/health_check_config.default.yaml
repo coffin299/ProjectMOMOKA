@@ -1,9 +1,9 @@
 # Discord Bot HTTP ヘルスチェック（UptimeRobot 等）
 # 実行時は configs/health_check_config.yaml を編集する
-# PLANA と ARONA は同一プロセスなので、ポートは必ず分ける
+# PLANA / ARONA / MALKUTH は同一プロセスなので、ポートは必ず分ける
 
 health_check:
-  # false なら両 Bot とも HTTP サーバを起動しない（Bot 別 enabled より優先）
+  # false なら全 Bot とも HTTP サーバを起動しない（Bot 別 enabled より優先）
   enabled: true
   # 待受アドレス。外部監視するなら 0.0.0.0
   host: 0.0.0.0
@@ -26,4 +26,10 @@ health_check:
     enabled: true
     host: 0.0.0.0
     port: 8081
+    public_url: ''
+  # Twitch 読み上げ Bot
+  malkuth:
+    enabled: false
+    host: 0.0.0.0
+    port: 8082
     public_url: ''

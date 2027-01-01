@@ -21,6 +21,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+# プロセス内で PLANA / MALKUTH が共有する合成ワーカー
+_SHARED_WORKER: Optional["TTSWorkerClient"] = None
+# 共有ワーカーの参照数（unload 時に最後の 1 件だけ close する）
+_SHARED_WORKER_REFS = 0
+
 _LEN = struct.Struct(">I")
 # 子プロセスのログ行の区切り
 _LOG_SEP = "|"
@@ -149,6 +154,10 @@ class TTSWorkerClient:
         self._idle_task: Optional[asyncio.Task] = None
         self._served_requests = 0
         self._lock = asyncio.Lock()
+        # 起動時ウォームアップの二重実行を防ぐ
+        self._warmup_lock = asyncio.Lock()
+        # ダミー合成が成功したら True
+        self._warmed = False
 
     @property
     def is_running(self) -> bool:
@@ -172,6 +181,26 @@ class TTSWorkerClient:
             finally:
                 self._schedule_idle_shutdown()
             return wav
+
+    async def warmup(self) -> None:
+        """子プロセスを起動し、短い合成でモデルと CUDA を温める。"""
+        # 同時ウォームアップを直列化する
+        async with self._warmup_lock:
+            # 既に温まっていてプロセスも生きていれば何もしない
+            if self._warmed and self.is_running:
+                return
+            # 初回要求と同じ経路でプロセス起動とモデル読込を待つ
+            wav = await self.synthesize(
+                text="あ",
+                style=None,
+                style_weight=5.0,
+                speed=1.0,
+            )
+            # 再生しないので WAV は即破棄する
+            del wav
+            # 成功したので以降の呼び出しは省略する
+            self._warmed = True
+            logger.info("TTS worker warmed up and holding model memory")
 
     async def close(self) -> None:
         self._cancel_idle_shutdown()
@@ -280,6 +309,8 @@ class TTSWorkerClient:
     async def _terminate(self) -> None:
         proc = self._proc
         self._proc = None
+        # プロセス有無にかかわらず、次の warmup で載せ直せるようにする
+        self._warmed = False
         if proc is None:
             return
         if proc.returncode is None:
@@ -300,6 +331,102 @@ class TTSWorkerClient:
             except Exception:  # noqa: BLE001
                 self._stderr_task.cancel()
             self._stderr_task = None
+
+
+def acquire_shared_tts_worker(
+    synth_config,
+    *,
+    idle_shutdown_seconds: Optional[float] = 60.0,
+) -> TTSWorkerClient:
+    """プロセス共有の TTS ワーカーを取得する。初回だけ生成する。"""
+    # グローバル参照を更新する
+    global _SHARED_WORKER, _SHARED_WORKER_REFS
+    # 未生成なら新規クライアントを作る
+    if _SHARED_WORKER is None:
+        # Style-Bert-VITS2 子プロセスは 1 本に揃える
+        _SHARED_WORKER = TTSWorkerClient(
+            synth_config,
+            idle_shutdown_seconds=idle_shutdown_seconds,
+        )
+    # 利用中 Cog 数を増やす
+    _SHARED_WORKER_REFS += 1
+    # 共有インスタンスを返す
+    return _SHARED_WORKER
+
+
+def tts_preload_on_startup(tts_config: Optional[Dict[str, Any]]) -> bool:
+    """起動時に TTS モデルを載せるか。未設定は True。"""
+    # 設定が無ければ既定で載せる
+    if not isinstance(tts_config, dict):
+        return True
+    # YAML の値を取る
+    raw = tts_config.get("preload_on_startup", True)
+    # 未設定は載せる
+    if raw is None:
+        return True
+    # bool はそのまま
+    if isinstance(raw, bool):
+        return raw
+    # 文字列の偽値
+    lowered = str(raw).strip().lower()
+    if lowered in {"0", "false", "no", "off"}:
+        return False
+    # それ以外は載せる
+    return True
+
+
+async def warmup_shared_tts_worker() -> bool:
+    """共有ワーカーを起動時に温める。未取得なら False。"""
+    # まだ Cog が acquire していない
+    worker = _SHARED_WORKER
+    if worker is None:
+        return False
+    # ダミー合成でモデルを載せる
+    await worker.warmup()
+    return True
+
+
+async def preload_shared_tts_if_configured(
+    tts_config: Optional[Dict[str, Any]],
+    log: logging.Logger,
+) -> None:
+    """設定が有効なら共有ワーカーを温める。失敗しても呼び出し側は継続する。"""
+    # YAML で無効なら遅延ロードのまま
+    if not tts_preload_on_startup(tts_config):
+        log.info("TTS preload skipped (tts.preload_on_startup=false)")
+        return
+    try:
+        # ダミー合成で子プロセスと CUDA を初期化する
+        warmed = await warmup_shared_tts_worker()
+        # acquire 前なら温められない
+        if not warmed:
+            log.warning(
+                "TTS preload skipped because the shared worker is missing"
+            )
+    except Exception as exc:  # noqa: BLE001
+        # モデル欠落でも Bot 本体は起動する
+        log.warning(
+            "TTS preload failed; first utterance will load the model: %s",
+            exc,
+        )
+
+
+async def release_shared_tts_worker() -> None:
+    """共有ワーカーの参照を 1 つ戻し、最後ならプロセスを止める。"""
+    # グローバル参照を更新する
+    global _SHARED_WORKER, _SHARED_WORKER_REFS
+    # 未取得なら何もしない
+    if _SHARED_WORKER is None:
+        return
+    # 参照を減らす（負にしない）
+    _SHARED_WORKER_REFS = max(0, _SHARED_WORKER_REFS - 1)
+    # まだ他 Cog が使っている
+    if _SHARED_WORKER_REFS > 0:
+        return
+    # 最後の利用者が手放したので停止する
+    await _SHARED_WORKER.close()
+    # 次回 acquire で作り直せるよう破棄する
+    _SHARED_WORKER = None
 
 
 if __name__ == "__main__":

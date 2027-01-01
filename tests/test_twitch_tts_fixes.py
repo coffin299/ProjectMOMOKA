@@ -11,7 +11,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from MOMOKA.tts.tts_cog import voice_channel_has_human
+from MOMOKA.tts.voice_presence import voice_channel_has_human
 from MOMOKA.tts.twitch_irc import parse_irc_line
 from MOMOKA.tts.twitch_live import parse_live_logins
 

@@ -1,11 +1,11 @@
-# デュアル Bot（PLANA / ARONA）の起動・招待・ペルソナ設定
+# トリプル Bot（PLANA / ARONA / MALKUTH）の起動・招待・ペルソナ設定
 # 実行時は configs/bots_config.yaml を編集する（本ファイルは雛形）
 
 # 起動する Bot 定義（キー名 = bot_id。main がここを読んでプロセスを起こす）
 bots:
   # プライマリ Bot（フル機能）
   plana:
-    # primary | companion。primary は全 Cog、companion は機能制限あり
+    # primary | companion | tts。primary は全 Cog、companion は機能制限あり
     role: primary
     # Discord 上・ログ・メッセージで使う表示名
     display_name: PLANA
@@ -17,7 +17,7 @@ bots:
     token: YOUR_PLANA_BOT_TOKEN
     # /invite 等で出す招待 URL（scope に bot + applications.commands を含める）
     invite_url: YOUR_PLANA_BOT_INVITE_URL
-    # llm.personas のキー（plana / arona）。system_prompt 選択に使う
+    # llm.personas のキー（plana / arona / malkuth）。system_prompt 選択に使う
     persona: plana
   # コンパニオン Bot（一部機能は PLANA へ誘導）
   arona:
@@ -29,6 +29,16 @@ bots:
     token: YOUR_ARONA_BOT_TOKEN
     invite_url: YOUR_ARONA_BOT_INVITE_URL
     persona: arona
+  # Twitch コメント読み上げ専用 Bot
+  malkuth:
+    # tts = Twitch 読み上げ専用。companion 判定には載せない
+    role: tts
+    display_name: MALKUTH
+    application_id: YOUR_MALKUTH_APPLICATION_ID
+    client_id: YOUR_MALKUTH_CLIENT_ID
+    token: YOUR_MALKUTH_BOT_TOKEN
+    invite_url: YOUR_MALKUTH_BOT_INVITE_URL
+    persona: malkuth
 
 # ディベート等で相手にする companion の bot_id（bots 配下のキー）
 debate_partner: arona

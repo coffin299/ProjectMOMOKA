@@ -16,6 +16,8 @@ _DEFAULT_HOST = "0.0.0.0"
 _DEFAULT_PORT_PLANA = 8080
 # ARONA 既定ポート（同一ホスト競合回避）
 _DEFAULT_PORT_ARONA = 8081
+# MALKUTH 既定ポート（同一ホスト競合回避）
+_DEFAULT_PORT_MALKUTH = 8082
 # 真偽値として真とみなす文字列
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 # 真偽値として偽とみなす文字列
@@ -91,9 +93,14 @@ def _parse_port(raw: Any, default: int) -> int:
 
 def default_port_for_bot(bot_id: str) -> int:
     """Bot ID ごとの既定ポートを返す。"""
+    # 正規化した bot_id
+    normalized = str(bot_id).strip().lower()
     # ARONA は 8081
-    if str(bot_id).strip().lower() == "arona":
+    if normalized == "arona":
         return _DEFAULT_PORT_ARONA
+    # MALKUTH は 8082
+    if normalized == "malkuth":
+        return _DEFAULT_PORT_MALKUTH
     # それ以外（PLANA 含む）は 8080
     return _DEFAULT_PORT_PLANA
 

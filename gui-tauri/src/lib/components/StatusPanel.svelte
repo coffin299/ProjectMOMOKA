@@ -45,7 +45,7 @@
     {#each items as item (item.bot_id)}
       <section class="card">
         <h3>
-          <span class={item.bot_id === "arona" ? "tag-arona" : "tag-plana"}>
+          <span class={item.bot_id === "arona" ? "tag-arona" : item.bot_id === "malkuth" ? "tag-malkuth" : "tag-plana"}>
             {item.service}
           </span>
           <strong class={statusClass(item.status)}>{statusText(item)}</strong>
@@ -91,7 +91,7 @@
 <style>
   .status-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 10px;
     padding: 10px;
     height: 100%;

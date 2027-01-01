@@ -59,8 +59,8 @@ def _is_valid_invite_url(url: Optional[str]) -> bool:
     return True
 
 
-def resolve_invite_urls(bot: commands.Bot) -> Tuple[str, str]:
-    """bots.plana / bots.arona の invite_url を返す（無ければ空文字）。"""
+def resolve_invite_urls(bot: commands.Bot) -> Tuple[str, str, str]:
+    """bots.plana / bots.arona / bots.malkuth の invite_url を返す（無ければ空文字）。"""
     # config 辞書を取得する（無ければ空）
     config: Dict[str, Any] = getattr(bot, "config", None) or {}
     # bots セクションを読む
@@ -69,17 +69,26 @@ def resolve_invite_urls(bot: commands.Bot) -> Tuple[str, str]:
     plana = bots.get("plana") or {}
     # ARONA エントリ
     arona = bots.get("arona") or {}
+    # MALKUTH エントリ
+    malkuth = bots.get("malkuth") or {}
     # 各 invite_url（無ければ空）
     plana_url = str(plana.get("invite_url") or "").strip()
     arona_url = str(arona.get("invite_url") or "").strip()
+    malkuth_url = str(malkuth.get("invite_url") or "").strip()
     # タプルで返す
-    return plana_url, arona_url
+    return plana_url, arona_url, malkuth_url
 
 
 def _is_companion(bot: commands.Bot) -> bool:
     """companion（ARONA）ロールかどうか。"""
     # bot_role 属性を読む（未設定時は primary）
     return getattr(bot, "bot_role", "primary") == "companion"
+
+
+def _is_tts_bot(bot: commands.Bot) -> bool:
+    """Twitch 読み上げ専用（MALKUTH）ロールかどうか。"""
+    # bot_role が tts なら読み上げ専用
+    return getattr(bot, "bot_role", "primary") == "tts"
 
 
 class HelpLayoutView(discord.ui.LayoutView):
@@ -97,9 +106,15 @@ class HelpLayoutView(discord.ui.LayoutView):
         # Bot 参照を保持する
         self.bot = bot
         # 招待 URL を config から解決する
-        self.plana_invite, self.arona_invite = resolve_invite_urls(bot)
+        (
+            self.plana_invite,
+            self.arona_invite,
+            self.malkuth_invite,
+        ) = resolve_invite_urls(bot)
         # companion なら PLANA 誘導注記を出す
         self.is_companion = _is_companion(bot)
+        # Twitch 読み上げ専用 Bot か
+        self.is_tts = _is_tts_bot(bot)
         # 言語を正規化する（ja 以外は en）
         self.lang = "ja" if lang == "ja" else "en"
         # ページ番号を範囲内に正規化する
@@ -137,9 +152,9 @@ class HelpLayoutView(discord.ui.LayoutView):
                 )
                 # 追加済みにする
                 has_invite_btn = True
-            # ARONA 招待は PLANA（primary）の help からのみ案内する
+            # ARONA / MALKUTH 招待は PLANA と読み上げ Bot の help から案内する
             bot_role = getattr(self.bot, "bot_role", "primary")
-            if bot_role == "primary" and _is_valid_invite_url(self.arona_invite):
+            if bot_role != "companion" and _is_valid_invite_url(self.arona_invite):
                 invite_row.add_item(
                     discord.ui.Button(
                         label="Invite ARONA",
@@ -149,6 +164,17 @@ class HelpLayoutView(discord.ui.LayoutView):
                     )
                 )
                 # 追加済みにする
+                has_invite_btn = True
+            # MALKUTH 招待（companion からも Twitch 読み上げ用に案内する）
+            if _is_valid_invite_url(self.malkuth_invite):
+                invite_row.add_item(
+                    discord.ui.Button(
+                        label="Invite MALKUTH",
+                        style=discord.ButtonStyle.link,
+                        url=self.malkuth_invite,
+                        emoji="🔊",
+                    )
+                )
                 has_invite_btn = True
             # ボタンが1つ以上あれば行を載せる
             if has_invite_btn:
@@ -266,7 +292,17 @@ class HelpLayoutView(discord.ui.LayoutView):
         # 日本語 Overview
         if self.lang == "ja":
             # companion 向け
-            if self.is_companion:
+            if self.is_tts:
+                features = (
+                    f"**この Bot（{bot_name} / MALKUTH）で使える機能**\n"
+                    "1. **Twitch コメント読み上げ** — `/tts_setting` `/tts join` など\n"
+                    "2. ユーティリティ — `/help`・`/invite`・`/dictionary`\n\n"
+                    "**他 Bot**\n"
+                    "• Discord チャンネル読み上げ・音楽・通知は **PLANA**\n"
+                    "• LLM / 音楽のコンパニオンは **ARONA**\n"
+                    "→ `/invite` から追加してください。"
+                )
+            elif self.is_companion:
                 features = (
                     f"**この Bot（{bot_name} / ARONA）で使える機能**\n"
                     "1. **AI / LLM** — メンション・`/chat`\n"
@@ -274,8 +310,9 @@ class HelpLayoutView(discord.ui.LayoutView):
                     "3. ユーティリティ — `/help`・`/invite` など\n\n"
                     "**PLANA 専用（こちらでは使えません）**\n"
                     "• Link Fix（Embed）/ Twitch 配信通知 / メディアダウンロード / パーティ募集\n"
-                    "• TTS / 画像検索 / 地震通知 など\n"
-                    "→ `/invite` から PLANA を追加してください。"
+                    "• Discord TTS / 画像検索 / 地震通知 など\n"
+                    "• Twitch コメント読み上げは **MALKUTH**\n"
+                    "→ `/invite` から PLANA / MALKUTH を追加してください。"
                 )
             else:
                 # PLANA: 主要4つを先に
@@ -285,17 +322,28 @@ class HelpLayoutView(discord.ui.LayoutView):
                     "2. **Music** — `/play` 再生 ＋ `/download_*` 取得\n"
                     "3. **Link Fix** — SNS の Embed を Fix URL で置換\n"
                     "4. **Twitch** — 配信開始の Discord 通知\n\n"
-                    "ほか: TTS / 画像検索 / 地震通知 など"
+                    "ほか: Discord TTS / 画像検索 / 地震通知 など\n"
+                    "Twitch コメント読み上げは **MALKUTH**"
                 )
             # 表紙を返す
             return (
                 "### 📜 MOMOKA Help — 概要\n"
-                "**MOMOKA** は PLANA + ARONA のマルチ Bot 基盤です。\n\n"
+                "**MOMOKA** は PLANA + ARONA + MALKUTH のマルチ Bot 基盤です。\n\n"
                 f"{features}\n\n"
                 "🇯🇵 / 🇺🇸 で言語切替  |  前へ / 次へ でページ移動"
             )
         # 英語 Overview
-        if self.is_companion:
+        if self.is_tts:
+            features_en = (
+                f"**Available on this bot ({bot_name} / MALKUTH)**\n"
+                "1. **Twitch chat read-aloud** — `/tts_setting`, `/tts join`, …\n"
+                "2. Utilities — `/help`, `/invite`, `/dictionary`\n\n"
+                "**Other bots**\n"
+                "• Discord TTS / music / alerts are on **PLANA**\n"
+                "• LLM / music companion is **ARONA**\n"
+                "→ Add them via `/invite`."
+            )
+        elif self.is_companion:
             features_en = (
                 f"**Available on this bot ({bot_name} / ARONA)**\n"
                 "1. **AI / LLM** — mention / `/chat`\n"
@@ -303,8 +351,9 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "3. Utilities — `/help`, `/invite`, …\n\n"
                 "**PLANA-only (not on ARONA)**\n"
                 "• Link Fix (Embed) / Twitch stream alerts / media download / party LFG\n"
-                "• TTS / image search / earthquake alerts, etc.\n"
-                "→ Invite PLANA via `/invite`."
+                "• Discord TTS / image search / earthquake alerts, etc.\n"
+                "• Twitch chat read-aloud is on **MALKUTH**\n"
+                "→ Invite PLANA / MALKUTH via `/invite`."
             )
         else:
             features_en = (
@@ -313,11 +362,12 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "2. **Music** — `/play` plus `/download_*`\n"
                 "3. **Link Fix** — replace SNS embeds with Fix URLs\n"
                 "4. **Twitch** — Discord alerts when a stream goes live\n\n"
-                "Also: TTS / image search / earthquake alerts, …"
+                "Also: Discord TTS / image search / earthquake alerts, …\n"
+                "Twitch chat read-aloud is on **MALKUTH**"
             )
         return (
             "### 📜 MOMOKA Help — Overview\n"
-            "**MOMOKA** is the multi-bot platform powering **PLANA** and **ARONA**.\n\n"
+            "**MOMOKA** is the multi-bot platform powering **PLANA**, **ARONA**, and **MALKUTH**.\n\n"
             f"{features_en}\n\n"
             "🇯🇵 / 🇺🇸 switch language  |  Prev / Next to browse pages"
         )
@@ -327,7 +377,12 @@ class HelpLayoutView(discord.ui.LayoutView):
         # companion 注記
         if self.lang == "ja":
             note = ""
-            if self.is_companion:
+            if self.is_tts:
+                note = (
+                    "\n\n⚠️ AI / LLM は **PLANA / ARONA** で使えます。"
+                    "\n→ `/invite` から追加してください。"
+                )
+            elif self.is_companion:
                 note = (
                     "\n\n⚠️ 画像生成などの高度ツールは **PLANA 専用**です。"
                     "\n→ `/invite` から PLANA を追加してください。"
@@ -356,7 +411,12 @@ class HelpLayoutView(discord.ui.LayoutView):
                 f"{note}"
             )
         note_en = ""
-        if self.is_companion:
+        if self.is_tts:
+            note_en = (
+                "\n\n⚠️ AI / LLM is available on **PLANA / ARONA**."
+                "\n→ Add them via `/invite`."
+            )
+        elif self.is_companion:
             note_en = (
                 "\n\n⚠️ Advanced tools such as image generation are **PLANA-only**."
                 "\n→ Invite PLANA via `/invite`."
@@ -468,7 +528,12 @@ class HelpLayoutView(discord.ui.LayoutView):
         """Page 4: Twitch（＋地震の短記）。"""
         if self.lang == "ja":
             note = ""
-            if self.is_companion:
+            if self.is_tts:
+                note = (
+                    "\n\n⚠️ 配信開始通知は **PLANA**、"
+                    "コメント読み上げは **MALKUTH** です。"
+                )
+            elif self.is_companion:
                 note = (
                     "\n\n⚠️ 通知機能は **PLANA 専用**です。"
                     "\n→ `/invite` から PLANA を追加してください。"
@@ -487,7 +552,12 @@ class HelpLayoutView(discord.ui.LayoutView):
                 f"{note}"
             )
         note_en = ""
-        if self.is_companion:
+        if self.is_tts:
+            note_en = (
+                "\n\n⚠️ Stream-start alerts are on **PLANA**;"
+                " chat read-aloud is on **MALKUTH**."
+            )
+        elif self.is_companion:
             note_en = (
                 "\n\n⚠️ Notifications are **PLANA-only**."
                 "\n→ Invite PLANA via `/invite`."
@@ -510,20 +580,29 @@ class HelpLayoutView(discord.ui.LayoutView):
         """Page 5: その他 PLANA 機能（トラッカー除外）。"""
         if self.lang == "ja":
             note = ""
-            if self.is_companion:
+            if self.is_tts:
                 note = (
-                    "\n\n⚠️ このページの機能は **PLANA 専用**です。"
-                    "\n→ `/invite` から PLANA を追加してください。"
+                    "\n\nこの Bot では Twitch 読み上げコマンドを使います。"
+                    "\nDiscord TTS・パーティ・画像検索は **PLANA** です。"
+                )
+            elif self.is_companion:
+                note = (
+                    "\n\n⚠️ このページの Discord TTS 等は **PLANA 専用**です。"
+                    " Twitch 読み上げは **MALKUTH** です。"
+                    "\n→ `/invite` から追加してください。"
                 )
             return (
                 "### 🧩 その他（PLANA）\n"
-                "**TTS（読み上げ）**\n"
+                "**TTS（Discord 読み上げ / PLANA）**\n"
                 "• `/say` — テキスト読み上げ\n"
                 "• `/tts join` — VC 参加＋チャンネル読み上げ（退出まで）\n"
-                "• `/tts_setting` — Twitch 連携。配信中に VC へ入るとコメント読み上げ\n"
-                "• `/tts autojoin|stop|leave|status|skip` — Twitch 読み上げ操作\n"
+                "• `/tts leave` — 読み上げを止めて VC 退出\n"
                 "• `/speech enable|disable|skip` — チャンネル読み上げ\n"
                 "• `/tts volume` `/autojoin` `/dictionary`\n\n"
+                "**Twitch コメント読み上げ（MALKUTH）**\n"
+                "• `/tts_setting` — Twitch 連携。配信中に VC へ入るとコメント読み上げ\n"
+                "• `/tts join|autojoin|stop|leave|status|skip` — 読み上げ操作\n"
+                "• PLANA / ARONA と同じ VC に入れます\n\n"
                 "**パーティ募集（4人）**\n"
                 "• `/party create` — 募集作成（公開カード＋参加/退出）\n"
                 "• `/party modify` `/party delete` — メモ編集・作成者削除\n"
@@ -535,20 +614,29 @@ class HelpLayoutView(discord.ui.LayoutView):
                 f"{note}"
             )
         note_en = ""
-        if self.is_companion:
+        if self.is_tts:
             note_en = (
-                "\n\n⚠️ Features on this page are **PLANA-only**."
-                "\n→ Invite PLANA via `/invite`."
+                "\n\nThis bot handles Twitch chat read-aloud."
+                "\nDiscord TTS, party LFG, and image search are on **PLANA**."
+            )
+        elif self.is_companion:
+            note_en = (
+                "\n\n⚠️ Discord TTS and similar features on this page are **PLANA-only**."
+                " Twitch chat read-aloud is on **MALKUTH**."
+                "\n→ Add them via `/invite`."
             )
         return (
             "### 🧩 More (PLANA)\n"
-            "**TTS**\n"
+            "**TTS (Discord / PLANA)**\n"
             "• `/say` — speak text\n"
             "• `/tts join` — join VC + channel read-aloud until leave\n"
-            "• `/tts_setting` — link Twitch; live chat is read when you are in VC\n"
-            "• `/tts autojoin|stop|leave|status|skip` — Twitch read-aloud controls\n"
+            "• `/tts leave` — stop read-aloud and leave VC\n"
             "• `/speech enable|disable|skip` — channel read-aloud\n"
             "• `/tts volume` `/autojoin` `/dictionary`\n\n"
+            "**Twitch chat read-aloud (MALKUTH)**\n"
+            "• `/tts_setting` — link Twitch; live chat is read when you are in VC\n"
+            "• `/tts join|autojoin|stop|leave|status|skip` — read-aloud controls\n"
+            "• May share a VC with PLANA / ARONA\n\n"
             "**Party LFG (4 players)**\n"
             "• `/party create` — create a party (public card + join/leave)\n"
             "• `/party modify` `/party delete` — edit note / creator delete\n"
@@ -566,7 +654,7 @@ class HelpLayoutView(discord.ui.LayoutView):
             return (
                 "### 🛠️ ユーティリティ\n"
                 "**招待・サポート**\n"
-                "• `/invite` — PLANA / ARONA の招待リンク\n"
+                "• `/invite` — PLANA / ARONA / MALKUTH の招待リンク\n"
                 "• `/updates` — GitHub コミット履歴（Components V2・5件ページング）\n"
                 "• `/feedback` — 不具合・要望を Modal から送信\n"
                 "• `/support` — 開発者への連絡方法\n"
@@ -581,7 +669,7 @@ class HelpLayoutView(discord.ui.LayoutView):
         return (
             "### 🛠️ Utilities\n"
             "**Invite & support**\n"
-            "• `/invite` — PLANA / ARONA invite links\n"
+            "• `/invite` — PLANA / ARONA / MALKUTH invite links\n"
             "• `/updates` — GitHub commit history (Components V2, 5 per page)\n"
             "• `/feedback` — bug/request via Modal\n"
             "• `/support` — how to contact developers\n"
@@ -603,17 +691,25 @@ class HelpLayoutView(discord.ui.LayoutView):
         # 英語も同様
         repo_line_en = f"\n\nRepository: {repo_url}" if repo_url else ""
         if self.lang == "ja":
-            if self.is_companion:
+            if self.is_tts:
+                role_note = (
+                    "\n\n**MALKUTH について**\n"
+                    "Twitch コメント読み上げ専用です。\n"
+                    "Discord TTS と配信通知は PLANA、LLM / 音楽は PLANA / ARONA です。"
+                )
+            elif self.is_companion:
                 role_note = (
                     "\n\n**ARONA について**\n"
-                    "Link Fix・Twitch・TTS・画像検索・通知・パーティ募集などは **PLANA 専用**です。\n"
-                    "`/invite` または Overview の Invite PLANA から追加してください。"
+                    "Link Fix・Twitch 通知・Discord TTS・画像検索・通知・パーティ募集などは **PLANA 専用**です。\n"
+                    "Twitch コメント読み上げは **MALKUTH** です。\n"
+                    "`/invite` または Overview の招待ボタンから追加してください。"
                 )
             else:
                 role_note = (
-                    "\n\n**PLANA / ARONA**\n"
+                    "\n\n**PLANA / ARONA / MALKUTH**\n"
                     "高度機能の多くは PLANA で提供されます。\n"
-                    "ARONA は LLM + 音楽中心のコンパニオンです。"
+                    "ARONA は LLM + 音楽中心のコンパニオンです。\n"
+                    "MALKUTH は Twitch コメント読み上げ専用です。"
                 )
             return (
                 "### 📋 ガイドライン\n"
@@ -624,18 +720,26 @@ class HelpLayoutView(discord.ui.LayoutView):
                 "• 生成コンテンツの公開・商用利用は各モデル規約に従ってください"
                 f"{role_note}{repo_line_ja}"
             )
-        if self.is_companion:
+        if self.is_tts:
+            role_note_en = (
+                "\n\n**About MALKUTH**\n"
+                "Dedicated to Twitch chat read-aloud.\n"
+                "Discord TTS and stream alerts are on PLANA; LLM / music are on PLANA / ARONA."
+            )
+        elif self.is_companion:
             role_note_en = (
                 "\n\n**About ARONA**\n"
-                "Link Fix, Twitch, TTS, image search, notifications, and party LFG "
+                "Link Fix, Twitch alerts, Discord TTS, image search, notifications, and party LFG "
                 "are **PLANA-only**.\n"
-                "Invite PLANA from `/invite` or the Overview buttons."
+                "Twitch chat read-aloud is on **MALKUTH**.\n"
+                "Invite them from `/invite` or the Overview buttons."
             )
         else:
             role_note_en = (
-                "\n\n**PLANA / ARONA**\n"
+                "\n\n**PLANA / ARONA / MALKUTH**\n"
                 "Most advanced features are on PLANA.\n"
-                "ARONA is a companion focused on LLM + music."
+                "ARONA is a companion focused on LLM + music.\n"
+                "MALKUTH is dedicated to Twitch chat read-aloud."
             )
         return (
             "### 📋 Guidelines\n"
@@ -703,7 +807,7 @@ class HelpLayoutView(discord.ui.LayoutView):
 
 
 class InviteLayoutView(discord.ui.LayoutView):
-    """ /invite 用 LayoutView（PLANA / ARONA リンク）。"""
+    """ /invite 用 LayoutView（PLANA / ARONA / MALKUTH リンク）。"""
 
     def __init__(self, bot: commands.Bot, *, lang: str = "en") -> None:
         # 放置された操作用 UI を約10分後に無効化する
@@ -713,9 +817,13 @@ class InviteLayoutView(discord.ui.LayoutView):
         # UI 言語を正規化する
         self.lang = "ja" if lang == "ja" else "en"
         # 招待 URL 解決
-        self.plana_invite, self.arona_invite = resolve_invite_urls(bot)
-        # ARONA 招待は PLANA（primary）からのみ
-        self.show_arona = getattr(bot, "bot_role", "primary") == "primary"
+        (
+            self.plana_invite,
+            self.arona_invite,
+            self.malkuth_invite,
+        ) = resolve_invite_urls(bot)
+        # ARONA 招待は companion 以外から案内する
+        self.show_arona = getattr(bot, "bot_role", "primary") != "companion"
         # UI 構築
         self._rebuild()
 
@@ -726,48 +834,38 @@ class InviteLayoutView(discord.ui.LayoutView):
         # 有効判定
         plana_ok = _is_valid_invite_url(self.plana_invite)
         arona_ok = self.show_arona and _is_valid_invite_url(self.arona_invite)
-        # 本文（単一言語）— ARONA は控えめ案内
-        if plana_ok or arona_ok:
-            if arona_ok:
-                body = pick_str(
-                    self.lang,
-                    ja=(
-                        "### 💌 Bot を招待\n"
-                        "下のボタンから Bot をサーバーに招待できます。\n\n"
-                        "• **PLANA** — メイン機能\n"
-                        "• **ARONA** — コンパニオン（任意）"
-                    ),
-                    en=(
-                        "### 💌 Invite bots\n"
-                        "Use the buttons below to invite bots to your server.\n\n"
-                        "• **PLANA** — Main features\n"
-                        "• **ARONA** — Optional companion"
-                    ),
-                )
-            else:
-                body = pick_str(
-                    self.lang,
-                    ja=(
-                        "### 💌 PLANA を招待\n"
-                        "下のボタンから PLANA をサーバーに招待できます。"
-                    ),
-                    en=(
-                        "### 💌 Invite PLANA\n"
-                        "Use the button below to invite PLANA to your server."
-                    ),
-                )
+        malkuth_ok = _is_valid_invite_url(self.malkuth_invite)
+        # 本文（単一言語）
+        if plana_ok or arona_ok or malkuth_ok:
+            body = pick_str(
+                self.lang,
+                ja=(
+                    "### 💌 Bot を招待\n"
+                    "下のボタンから Bot をサーバーに招待できます。\n\n"
+                    "• **PLANA** — メイン機能\n"
+                    "• **ARONA** — コンパニオン（任意）\n"
+                    "• **MALKUTH** — Twitch コメント読み上げ（任意）"
+                ),
+                en=(
+                    "### 💌 Invite bots\n"
+                    "Use the buttons below to invite bots to your server.\n\n"
+                    "• **PLANA** — Main features\n"
+                    "• **ARONA** — Optional companion\n"
+                    "• **MALKUTH** — Optional Twitch chat read-aloud"
+                ),
+            )
         else:
             body = pick_str(
                 self.lang,
                 ja=(
                     "### 💌 招待\n"
-                    "招待 URL が `bots.plana.invite_url` / `bots.arona.invite_url` に"
+                    "招待 URL が `bots.*.invite_url` に"
                     "正しく設定されていません。管理者にご連絡ください。"
                 ),
                 en=(
                     "### 💌 Invite\n"
                     "Invite URLs are not set correctly in "
-                    "`bots.plana.invite_url` / `bots.arona.invite_url`. "
+                    "`bots.*.invite_url`. "
                     "Please contact the bot administrator."
                 ),
             )
@@ -776,7 +874,7 @@ class InviteLayoutView(discord.ui.LayoutView):
         # 本文
         container.add_item(discord.ui.TextDisplay(body))
         # リンク行
-        if plana_ok or arona_ok:
+        if plana_ok or arona_ok or malkuth_ok:
             row = discord.ui.ActionRow()
             # PLANA
             if plana_ok:
@@ -792,7 +890,7 @@ class InviteLayoutView(discord.ui.LayoutView):
                         emoji="💌",
                     )
                 )
-            # ARONA（PLANA からのみ）
+            # ARONA（companion 以外）
             if arona_ok:
                 row.add_item(
                     discord.ui.Button(
@@ -804,6 +902,20 @@ class InviteLayoutView(discord.ui.LayoutView):
                         style=discord.ButtonStyle.link,
                         url=self.arona_invite,
                         emoji="🎵",
+                    )
+                )
+            # MALKUTH
+            if malkuth_ok:
+                row.add_item(
+                    discord.ui.Button(
+                        label=pick_str(
+                            self.lang,
+                            ja="MALKUTH を招待",
+                            en="Invite MALKUTH",
+                        ),
+                        style=discord.ButtonStyle.link,
+                        url=self.malkuth_invite,
+                        emoji="🔊",
                     )
                 )
             # 行を載せる

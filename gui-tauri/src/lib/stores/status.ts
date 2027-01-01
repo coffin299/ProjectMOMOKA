@@ -19,6 +19,8 @@ export type VcItem = {
   bot_id?: string;
   bot_label?: string;
   bot_display?: string;
+  activity?: string;
+  status_text?: string;
 };
 
 export type GuildItem = {

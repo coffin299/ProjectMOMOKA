@@ -6,6 +6,7 @@
 # 構造（各コマンドは同型）:
 #   commands_i18n.fallback          … 未翻訳時に使う言語コード
 #   commands_i18n.commands.<name>   … スラッシュコマンド名（キー＝Discord の name）
+#   commands_i18n.tts_bot_commands  … MALKUTH の同名コマンド説明（PLANA と意味が違うもの）
 #     description.<lang>            … コマンド説明文
 #     options.<opt>.description.<lang> … オプション説明
 #     messages.<key>.<lang>         … 実行時ユーザー向け文言（あるコマンドのみ）
@@ -188,19 +189,19 @@ commands_i18n:
         id: Menampilkan cara menghubungi pengembang.
     invite:
       description:
-        en: Shows invite links for PLANA and ARONA.
-        ja: PLANA / ARONA の招待リンクを表示します。
-        ko: PLANA / ARONA 초대 링크를 표시합니다.
-        vi: Hiển thị liên kết mời PLANA và ARONA.
-        zh-CN: 显示 PLANA 和 ARONA 的邀请链接。
-        zh-TW: 顯示 PLANA 和 ARONA 的邀請連結。
-        es: Muestra enlaces de invitación para PLANA y ARONA.
-        fr: Affiche les liens d'invitation de PLANA et ARONA.
-        de: Zeigt Einladungslinks für PLANA und ARONA.
-        pt-BR: Mostra links de convite para PLANA e ARONA.
-        ru: Показывает ссылки-приглашения PLANA и ARONA.
-        th: แสดงลิงก์เชิญสำหรับ PLANA และ ARONA
-        id: Menampilkan tautan undangan PLANA dan ARONA.
+        en: Shows invite links for PLANA, ARONA, and MALKUTH.
+        ja: PLANA / ARONA / MALKUTH の招待リンクを表示します。
+        ko: PLANA / ARONA / MALKUTH 초대 링크를 표시합니다.
+        vi: Hiển thị liên kết mời PLANA, ARONA và MALKUTH.
+        zh-CN: 显示 PLANA、ARONA 和 MALKUTH 的邀请链接。
+        zh-TW: 顯示 PLANA、ARONA 和 MALKUTH 的邀請連結。
+        es: Muestra enlaces de invitación para PLANA, ARONA y MALKUTH.
+        fr: Affiche les liens d'invitation de PLANA, ARONA et MALKUTH.
+        de: Zeigt Einladungslinks für PLANA, ARONA und MALKUTH.
+        pt-BR: Mostra links de convite para PLANA, ARONA e MALKUTH.
+        ru: Показывает ссылки-приглашения PLANA, ARONA и MALKUTH.
+        th: แสดงลิงก์เชิญสำหรับ PLANA, ARONA และ MALKUTH
+        id: Menampilkan tautan undangan PLANA, ARONA, dan MALKUTH.
     updates:
       description:
         en: Shows the bot's update history (commit log) with 5-per-page paging.
@@ -967,8 +968,19 @@ commands_i18n:
             ja: 読み上げを止める人。省略すると自分
     tts leave:
       description:
-        en: Stop all Twitch read-alouds and leave the voice channel.
-        ja: Twitch読み上げをすべて停止してVCから退出します
+        en: Stop channel read-aloud and leave the voice channel.
+        ja: チャンネル読み上げを止めてボイスチャンネルから退出します
+        ko: 채널 읽어주기를 중지하고 음성 채널에서 나갑니다.
+        vi: Dừng đọc kênh và rời kênh thoại.
+        zh-CN: 停止频道朗读并离开语音频道。
+        zh-TW: 停止頻道朗讀並離開語音頻道。
+        es: Detiene la lectura del canal y sale del canal de voz.
+        fr: Arrête la lecture du salon et quitte le salon vocal.
+        de: Beendet das Vorlesen und verlässt den Sprachkanal.
+        pt-BR: Interrompe a leitura do canal e sai do canal de voz.
+        ru: Останавливает чтение канала и выходит из голосового канала.
+        th: หยุดอ่านช่องและออกจากช่องเสียง
+        id: Hentikan baca saluran dan keluar dari saluran suara.
     tts status:
       description:
         en: Show Twitch read-aloud status in this server.
@@ -2313,19 +2325,19 @@ commands_i18n:
             id: URL atau kata kunci pencarian video.
     shutdown:
       description:
-        en: Shut down both bots after notifying users (owner only).
-        ja: 通知後に両Botを停止（オーナー専用）
-        ko: 알림 후 두 봇을 종료합니다(오너 전용).
-        vi: Tắt cả hai bot sau khi thông báo (chỉ owner).
-        zh-CN: 通知用户后关闭两个机器人（仅所有者）。
-        zh-TW: 通知使用者後關閉兩個機器人（僅擁有者）。
-        es: Apaga ambos bots tras avisar (solo owner).
-        fr: Arrête les deux bots après notification (owner).
-        de: Fährt beide Bots nach Benachrichtigung herunter (Owner).
-        pt-BR: Desliga ambos os bots após avisar (somente owner).
-        ru: Выключает оба бота после уведомления (только владелец).
-        th: ปิดบอททั้งคู่หลังแจ้งเตือน (เจ้าของเท่านั้น)
-        id: Matikan kedua bot setelah memberi tahu (hanya owner).
+        en: Shut down all bots after notifying users (owner only).
+        ja: 通知後に全Botを停止（オーナー専用）
+        ko: 알림 후 모든 봇을 종료합니다(오너 전용).
+        vi: Tắt tất cả bot sau khi thông báo (chỉ owner).
+        zh-CN: 通知用户后关闭全部机器人（仅所有者）。
+        zh-TW: 通知使用者後關閉全部機器人（僅擁有者）。
+        es: Apaga todos los bots tras avisar (solo owner).
+        fr: Arrête tous les bots après notification (owner).
+        de: Fährt alle Bots nach Benachrichtigung herunter (Owner).
+        pt-BR: Desliga todos os bots após avisar (somente owner).
+        ru: Выключает все боты после уведомления (только владелец).
+        th: ปิดบอททั้งหมดหลังแจ้งเตือน (เจ้าของเท่านั้น)
+        id: Matikan semua bot setelah memberi tahu (hanya owner).
     # 4人パーティ募集（PLANA）
     party:
       description:
@@ -2510,3 +2522,37 @@ commands_i18n:
         ru: Список загруженных когов PLANA.
         th: แสดงรายการ Cog ของ PLANA ที่โหลดแล้ว
         id: Daftar cog PLANA yang dimuat.
+  # MALKUTH は PLANA と同名の /tts を持つが意味が違うので上書きする
+  tts_bot_commands:
+    tts:
+      description:
+        en: Twitch chat read-aloud commands.
+        ja: Twitchコメント読み上げのコマンド
+        ko: Twitch 채팅 읽어주기 명령
+        vi: Lệnh đọc chat Twitch.
+        zh-CN: Twitch 聊天朗读命令。
+        zh-TW: Twitch 聊天朗讀指令。
+        es: Comandos de lectura del chat de Twitch.
+        fr: Commandes de lecture du chat Twitch.
+        de: Befehle zum Vorlesen des Twitch-Chats.
+        pt-BR: Comandos de leitura do chat da Twitch.
+        ru: Команды озвучки чата Twitch.
+        th: คำสั่งอ่านแชท Twitch
+        id: Perintah baca chat Twitch.
+    tts volume:
+      description:
+        en: Set Twitch TTS volume (0-200%).
+        ja: Twitch読み上げの音量を設定します (0-200%)
+      options:
+        volume:
+          description:
+            en: Volume (integer from 0 to 200).
+            ja: 音量 (0から200の整数)
+    tts join:
+      description:
+        en: Join VC and start Twitch read-aloud.
+        ja: VCに参加してTwitchコメント読み上げを開始します
+    tts leave:
+      description:
+        en: Stop all Twitch read-alouds and leave the voice channel.
+        ja: Twitch読み上げをすべて停止してVCから退出します

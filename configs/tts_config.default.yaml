@@ -1,8 +1,9 @@
 # Style-Bert-VITS2 読み上げ（TTS）設定
+# PLANA の Discord 読み上げと MALKUTH の Twitch 読み上げが同じモデルを共有する
 # 実行時は configs/tts_config.yaml を編集する
 
 tts:
-  # false なら TTS Cog の合成機能を無効化
+  # false なら PLANA の Discord TTS と MALKUTH の Twitch 読み上げを無効化
   enabled: true
   # モデル一式を置くルートディレクトリ（リポジトリ相対可）
   model_root: models/tts-models
@@ -17,6 +18,9 @@ tts:
   # モデル（日本語 BERT 含む）のメモリを解放する。
   # null = 常駐（アイドル終了なし） / 0 = 毎回終了（遅い） / 正の数 = その秒数で終了
   model_idle_unload_seconds: null
+  # true なら Bot 起動時に共有ワーカーを起動し、ダミー合成でモデルを VRAM に載せる
+  # false なら従来どおり最初の読み上げまで遅延ロードする
+  preload_on_startup: true
   # 出力サンプルレート（Discord 音声は通常 48000）
   sample_rate: 48000
   # 合成ノイズ（大きいほど抑揚・ゆらぎが増える）

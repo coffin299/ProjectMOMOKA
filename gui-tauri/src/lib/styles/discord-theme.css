@@ -16,6 +16,7 @@
   --guild-event: #0000ff;
   --plana: #b388ff;
   --arona: #ff6b9d;
+  --malkuth: #f0c14b;
   font-family: "Segoe UI", "Meiryo UI", system-ui, sans-serif;
   color: var(--text-normal);
   background: var(--bg-tertiary);
@@ -309,6 +310,14 @@ body > div {
 }
 .tag-arona {
   color: var(--arona);
+  font-weight: 700;
+}
+.tag-malkuth {
+  color: var(--malkuth);
+  font-weight: 700;
+}
+.twitch-reading {
+  color: var(--success);
   font-weight: 700;
 }
 

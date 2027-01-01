@@ -21,6 +21,7 @@
 
   const plana = $derived(alive?.plana);
   const arona = $derived(alive?.arona);
+  const malkuth = $derived(alive?.malkuth);
   const apiBad = $derived(apiLabel !== "ok");
 </script>
 
@@ -38,6 +39,9 @@
   </span>
   <span class="pill">
     ARONA<strong>{arona === undefined ? "-" : arona ? "up" : "down"}</strong>
+  </span>
+  <span class="pill">
+    MALKUTH<strong>{malkuth === undefined ? "-" : malkuth ? "up" : "down"}</strong>
   </span>
 </div>
 

@@ -97,10 +97,15 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
         self.support_display_name = links.developer_display_name
 
         # bots.*.invite_url の有無を起動時に確認する（単一 bot_invite_url は廃止）
-        plana_invite, arona_invite = resolve_invite_urls(bot)
-        if not plana_invite and not arona_invite:
+        (
+            plana_invite,
+            arona_invite,
+            malkuth_invite,
+        ) = resolve_invite_urls(bot)
+        if not plana_invite and not arona_invite and not malkuth_invite:
             logger.error(
-                "CRITICAL: bots.plana.invite_url / bots.arona.invite_url が未設定です。"
+                "CRITICAL: bots.plana.invite_url / bots.arona.invite_url / "
+                "bots.malkuth.invite_url が未設定です。"
                 "/invite コマンドは機能しません。"
             )
         # feedback.channel_ids 未設定を起動時に警告する
@@ -562,7 +567,7 @@ class SlashCommandsCog(commands.Cog, name="slash_commands"):
         logger.info(f"/support が実行されました。 (User: {interaction.user.id})")
 
     @app_commands.command(name="invite",
-                          description="Shows invite links for PLANA and ARONA.")
+                          description="Shows invite links for PLANA, ARONA, and MALKUTH.")
     async def invite_bot_slash(self, interaction: discord.Interaction) -> None:
         # app → guild → en で表示言語を決める
         lang = resolve_interaction_lang(interaction)

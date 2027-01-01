@@ -101,7 +101,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 
 ## Also included
 
-- TTS (Style-Bert-VITS2)
+- Discord TTS (Style-Bert-VITS2). Twitch chat read-aloud is on companion bot MALKUTH
 - Link Fix for social embeds
 - Earthquake / Twitch notifications
 - Game trackers (VALORANT, Rainbow Six Siege)
@@ -172,7 +172,7 @@ Fetch video or audio and share via a Cloudflare Tunnel temporary link (about 10 
 
 ## その他
 
-- TTS（Style-Bert-VITS2）
+- Discord TTS（Style-Bert-VITS2）。Twitch コメント読み上げは MALKUTH
 - SNS 向け Link Fix
 - 地震速報 / Twitch 通知
 - ゲーム統計（VALORANT、Rainbow Six Siege）

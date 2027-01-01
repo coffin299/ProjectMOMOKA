@@ -19,24 +19,26 @@
 
 ## 概要
 
-**MOMOKA** は、**PLANA** と **ARONA** の2つの Discord ボットを1プロセスで動かす多機能ボットです。AI対話・音楽は各ボット単体でも利用できます。ARONA は任意のコンパニオンで、招待は PLANA の `/help` / `/invite` から行えます。
+**MOMOKA** は、**PLANA**・**ARONA**・**MALKUTH** の3つの Discord ボットを1プロセスで動かす多機能ボットです。AI対話・音楽は PLANA / ARONA 単体でも利用できます。ARONA と MALKUTH は任意で、招待は `/help` / `/invite` から行えます。
 
-### デュアルボット
+### トリプルボット
 
 | Bot | 役割 | 招待 |
 |-----|------|------|
-| **PLANA** | プライマリ。LLM・音楽・TTS・画像・通知・tracker・パーティ募集・Link Fix・ユーティリティ | [招待リンク](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
-| **ARONA** | コンパニオン。LLM・音楽・ユーティリティ。TTS/画像/通知/tracker/パーティ/Link Fix は PLANA へ誘導 | PLANA の /help / /invite から任意追加 |
+| **PLANA** | プライマリ。LLM・音楽・Discord TTS・画像・通知・tracker・パーティ募集・Link Fix・ユーティリティ | [招待リンク](https://discord.com/oauth2/authorize?client_id=1031673203774464160) |
+| **ARONA** | コンパニオン。LLM・音楽・ユーティリティ。TTS/画像/通知/tracker/パーティ/Link Fix は PLANA へ誘導 | `/help` / `/invite` から任意追加 |
+| **MALKUTH** | Twitch コメント読み上げ専用。PLANA / ARONA と同じ VC に入れる | `/help` / `/invite` から任意追加。Discord Application を別途作成する |
 
-- Discord Developer Portal で **2つの Application** を用意し、両方に **Message Content Intent** を有効化してください
+- Discord Developer Portal で **3つの Application** を用意し、PLANA / ARONA に **Message Content Intent** を有効化してください。MALKUTH はスラッシュコマンドと VC 接続が主です
 - 旧ルートの `config.yaml` / `config.default.yaml` は **使用しません**（互換なし）
 
 ### 特徴
 
 - 🤖 **マルチモデルAI対話** - OpenAI、Google Gemini、NVIDIA NIM、OpenRouter、Numes、KoboldCPP など
 - 🧭 **Agent ルーター** - 会話 / コーディング / コマンドへ自動振り分け
-- 🎵 **音楽再生** - YouTube、Spotify、ニコニコ動画 など（両ボット）
-- 🎨 **画像生成 / TTS / 通知 / tracker / パーティ募集** - **PLANA 専用**
+- 🎵 **音楽再生** - YouTube、Spotify、ニコニコ動画 など（PLANA / ARONA）
+- 🎨 **画像生成 / Discord TTS / 通知 / tracker / パーティ募集** - **PLANA 専用**
+- 🔊 **Twitch コメント読み上げ** - **MALKUTH 専用**（PLANA / ARONA と同じ VC 可）
 - 🔗 **Link Fix** - 公式 SNS embed を抑制し Fix URL で引用置換（`/linkfix`・**PLANA 専用**）
 - 🎲 **ユーティリティ** - `/help`（🇯🇵/🇺🇸・ページング・user→guild→app→en）・`/language user|guild`（UI 言語上書き）・`/invite`（Components V2）・`/updates`（Components V2・5件ページング）、`/ping`・`/latex`、メディアダウンロード（`/download_video` / `/download_audio`・Components V2）など
 
@@ -68,10 +70,10 @@
 
 ### 2. 音楽再生機能
 
-両ボットでボイスチャンネル再生が可能です（キュー・ループ・シャッフルなど）。
+PLANA / ARONA でボイスチャンネル再生が可能です（キュー・ループ・シャッフルなど）。
 ストリーム取得失敗（HTTP 403 / NO audio / YouTube bot 認証要求 / SABR による音声 URL 欠落等）時はエラーパネルを出し、`current_track` をクリアして次の `/play` が詰まらないように復旧します。YouTube 抽出は、選択された音声フォーマットに実 URL がある場合だけ成功とし、PO Token があるときは cookie 無し・yt-dlp default client を先に試します。パイプ失敗時は同一曲で組み合わせを最大 3 回まで切り替えます（`mweb` + cookie は使いません）。NO audio が 3 曲連続したらキュー消費を止めて残キューを保持し、次の `/play` で再開できます（ニコニコ等の非 YouTube には適用しません）。パイプ側の yt-dlp が先に落ちた場合は FFmpeg の空待ちを打ち切り、プロセスツリーを回収してからリトライします。
 長時間曲（目安 1 時間超）で CDN / パイプが途中切断した場合は「曲終了→VC 退出」と誤認せず、再生位置から同一曲を最大 5 回まで自動再開します（YouTube パイプは `--download-sections` で途中から取り直す）。
-ただし **同一 VC への同時接続は不可**（負荷対策）。片方の Bot が接続中のチャンネルへ、もう一方は入れません。既に同居している場合は **ARONA（companion）のみ切断**し、PLANA を維持します。
+ただし **PLANA と ARONA の同一 VC 同時接続は不可**（負荷対策）。片方の Bot が接続中のチャンネルへ、もう一方は入れません。既に同居している場合は **ARONA（companion）のみ切断**し、PLANA を維持します。MALKUTH は同じ VC に入れます。
 
 PCM ミキサー（`AudioMixer`）は NumPy でフレーム加算・クリップし、音楽と TTS を同一 VC で重ねます。YouTube の JS チャレンジ解決（Deno / Node）は V8 ヒープを 1024MB に制限し、スキップや再生終了でプロセスツリーごと回収します。親プロセスだけ止めて Deno が残るのを防ぎます。
 
@@ -85,13 +87,15 @@ PCM ミキサー（`AudioMixer`）は NumPy でフレーム加算・クリップ
 
 ARONA に画像生成を頼むと、PLANA への誘導メッセージが返ります。
 
-### 4. 音声読み上げ (TTS)（PLANA 専用）
+### 4. 音声読み上げ (TTS)
 
-統合 [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) エンジン（同梱: `third_party/style_bert_vits2/`、ラッパー: `MOMOKA/generator/tts/`）。モデルは `models/tts-models/`。詳細は `NOTICE` を参照。
+統合 [Style-Bert-VITS2](https://github.com/litagin02/Style-Bert-VITS2) エンジン（同梱: `third_party/style_bert_vits2/`、ラッパー: `MOMOKA/generator/tts/`）。モデルは `models/tts-models/`。詳細は `NOTICE` を参照。PLANA と MALKUTH は同一プロセスの合成ワーカーを共有し、VRAM を二重確保しません。既定では Bot 起動時に共有ワーカーを起動してダミー合成し、モデルを VRAM に載せたまま常駐します（`tts.preload_on_startup: true`）。
 
 英単語は合成前に [kanalizer](https://github.com/VOICEVOX/kanalizer) でカタカナ読みへ置換します（略語・1文字はアルファベット読み）。ユーザー辞書の置換のあとにワーカー側で適用されます。
 
-Twitch コメント読み上げは `/tts_setting` で Discord ユーザーと Twitch チャンネルを連携します。連携ユーザーが VC にいて対象チャンネルが配信中なら自動参加し、チャットを読み上げます。VC の在室判定は `voice_states` を使い、Members Intent が無効でも未キャッシュの利用者がいる間は退出しません。IRC 切断時は監視ループが再接続します。
+**Discord 読み上げ（PLANA）:** `/say`、`/speech`、`/tts join`（チャンネル読み上げ）。音楽再生中は同じミキサーに重ねます。
+
+**Twitch コメント読み上げ（MALKUTH）:** `/tts_setting` で Discord ユーザーと Twitch チャンネルを連携します。連携ユーザーが VC にいて対象チャンネルが配信中なら自動参加し、チャットを読み上げます。VC の在室判定は `voice_states` を使い、Members Intent が無効でも未キャッシュの利用者がいる間は退出しません。他の MOMOKA Bot は人間として数えません。IRC 切断時は監視ループが再接続します。MALKUTH は PLANA / ARONA と同じ VC に入れ、Discord 側で音声が混ざります。
 
 ### 5. ゲーム統計追跡（PLANA 専用）
 
@@ -128,7 +132,7 @@ Rainbow Six Siege / VALORANT の統計表示。
 
 ### 9. ユーティリティ
 
-ダイス、サーバー/ユーザー情報、ガチャ、`/latex`（matplotlib mathtext で数式PNG）など。`/help` は Components V2 で **🇯🇵/🇺🇸 言語切替とページング**（LLM / Music+Download / Link Fix / Twitch を先頭に案内）。`/language user` で自分の UI 言語、`/language guild` でサーバー全体の UI 言語を `ja` / `en` / `auto` に固定できます（guild はサーバー管理権限）。`/invite` も Components V2 で両ボットの招待を案内します。`/updates` は GitHub コミットを全件取得し、Components V2 で 5 件ずつ（先頭/前/次/末尾）ページング表示します。
+ダイス、サーバー/ユーザー情報、ガチャ、`/latex`（matplotlib mathtext で数式PNG）など。`/help` は Components V2 で **🇯🇵/🇺🇸 言語切替とページング**（LLM / Music+Download / Link Fix / Twitch を先頭に案内）。`/language user` で自分の UI 言語、`/language guild` でサーバー全体の UI 言語を `ja` / `en` / `auto` に固定できます（guild はサーバー管理権限）。`/invite` も Components V2 で PLANA / ARONA / MALKUTH の招待を案内します。`/updates` は GitHub コミットを全件取得し、Components V2 で 5 件ずつ（先頭/前/次/末尾）ページング表示します。
 
 **UI 言語（Components V2 / Modal）:** `/language user` → `/language guild` → Discord クライアント言語（app locale）→ サーバーの `preferred_locale` → English の順で決定します（音楽 Now Playing 等は対象外）。`/help` `/invite` `/updates` `/linkfix`、LLM 待機・討論パネル、メディア DL、`/feedback` Modal、画像生成 Modal などが対象です。
 
@@ -167,8 +171,8 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 
 - **Python 3.11.x**（必須。3.10 / 3.12 以降は非対応）
 - **Node.js 20 以上**（同梱 BgUtils PO Token Provider のビルド・実行に必須）
-- Discord Bot Token（PLANA / ARONA 各1つ）
-- 両方の Application で **Message Content Intent** を有効化
+- Discord Bot Token（PLANA / ARONA / MALKUTH 各1つ）
+- PLANA / ARONA の Application で **Message Content Intent** を有効化
 - 各種 API キー（利用機能に応じて）
 - （任意）`youtube_cookies.txt`（Netscape 形式、プロジェクト直下）
 
@@ -223,13 +227,13 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
    pip install -r requirements.txt
    python main.py
    ```
-   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ **ステータス** / Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。**ステータス** では PLANA / ARONA の `/health` 状態と監視 URL を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide し、cookie 採取後は `about:blank` へ戻して YouTube を常駐させない（メイン GUI の応答停止防止）。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
-   ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
+   起動時のホスト GUI は **Tauri 2 + Svelte**（Discord ダーク・WebView2）。左サイドバーで Overview（運用）/ **ステータス** / Web / 一般 / LLM / TTS+Music / エラー / **ログ管理** を切替。Overview では Active VC（MALKUTH の Twitch 読み上げ中は緑文字で表示）・LLM 入出力要約と平均応答時間・参加サーバー（名前/ID）・join/leave・ping/uptime を表示。**ステータス** では PLANA / ARONA / MALKUTH の `/health` 状態と監視 URL を表示。各区画は独立スクロール。Web タブは埋め込み WebView で YouTube / ニコニコにログインし cookie を Host API へ保存する（手動の「YT / ニコ cookie 保存」ボタンあり）。埋め込みに失敗した場合は別ウィンドウでログイン画面を開く。非表示時は WebView を hide し、cookie 採取後は `about:blank` へ戻して YouTube を常駐させない（メイン GUI の応答停止防止）。ブラウザ直開きでは Web タブ IPC は動かないので、必ず Host GUI（`startMOMOKA.bat`）から使う。`GUI_BUILD_ID` 更新後は再ビルドが必要。  
+   ログ色: `[USER_INPUT]` は黄緑、`[LLM_RESPONSE]` はシアン。`[GUILD_EVENT]` は青。`[PLANA]` / `[ARONA]` / `[MALKUTH]` タグ色はそのまま。`[LLM_RESPONSE]` には検索用に `requester_id=<DiscordユーザーID>` を付与。  
    API は `127.0.0.1` のみ・起動時 Bearer トークン必須（**ギルド管理者向け Web ダッシュボードとは別**。ブラウザ公開しない）。  
    全ログは `data/momoka_gui.txt` と `data/momoka_gui.log` へ追記し、各ファイルは **10MB × 5** でローテーションする。起動時 GUI は `.log` 末尾 **最大 10000 行**（読込バイト上限あり）を復元表示する。Clear は画面のみ。プロセスは 5 分間隔で `[MEM]` 定期ログ（RSS・子プロセス・会話/メモリ件数・ディスク容量など）を出す。
    **ログ管理**パネル: Discord ユーザー ID でログ・DB（`speech_auto_join_users` / VC 再起動セッション内 `requester_id`）を検索。ログは選択／一括で日時のみ残してマスク（`.log`/`.txt`）、DB は選択／一括で完全削除。API: `GET /privacy/search`・`POST /privacy/logs/mask`・`POST /privacy/db/delete`。  
    初回は `startMOMOKA.bat` が `gui-tauri.exe` 未作成なら自動ビルド。`gui-tauri/GUI_BUILD_ID` が release 側スタンプと一致すればスキップ、変われば再ビルド。cargo / npm の PATH も補完。Rust・Node・VS Build Tools 未導入時は警告して Bot 継続。ビルド前に残留 Tauri を停止。`gui-tauri.exe` は gitignore のため別 PC では必ずローカルビルドが必要。Host GUI は FastAPI が `gui-tauri/build` を配信し、Tauri はその URL（`/?t=token`）を開く。メトリクスは HTTP `/snapshot`、ログは EventSource。Web タブのみ Tauri IPC。ステータスバー `api` に失敗理由。寿命は Job Object + 親 PID + watchdog（`/host-gui/api/ping`）。HTTP fetch は 8 秒で打ち切る。  
-   本体は `MOMOKA/GUI/` + `gui-tauri/`。ステータスの **Servers** は PLANA 単体、**VC / LLM** は PLANA + ARONA 合算。
+   本体は `MOMOKA/GUI/` + `gui-tauri/`。ステータスの **Servers** は PLANA 単体、**VC** は PLANA + ARONA の音楽接続と MALKUTH の読み上げ接続の合算、**LLM** は PLANA + ARONA 合算。
 
 ---
 
@@ -239,10 +243,10 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 
 | ファイル | 内容 |
 |---------|------|
-| `bots_config.yaml` | PLANA/ARONA の token・invite・role |
+| `bots_config.yaml` | PLANA/ARONA/MALKUTH の token・invite・role |
 | `llm_config.yaml` | モデル・プロバイダ API キー・persona |
 | `music_config.yaml` | 音量・キュー・Cookie パスなど |
-| `tts_config.yaml` | TTS モデル（PLANA） |
+| `tts_config.yaml` | TTS モデル（PLANA の Discord 読み上げと MALKUTH の Twitch 読み上げで共有） |
 | `images_config.yaml` | 画像生成（PLANA） |
 | `notifications_config.yaml` | 地震・Twitch（PLANA） |
 | `tracker_config.yaml` | ゲーム統計（PLANA） |
@@ -252,12 +256,12 @@ yt-dlp で取得したメディアを **Cloudflare Named Tunnel** 経由の一�
 | `count_config.yaml` | 掲載サイト向けサーバー数投稿（top.gg / Void Bots / DEL 等・PLANA） |
 | `utilities_config.yaml` | ユーティリティ |
 | `core_config.yaml` | コア共通設定（`presence.activity_type` / `presence.status` / `presence.status_rotation`。文言は `{guild_count}` `{version}` `{build_date}` `{status_version}` を置換）。`memory_monitor` で定期 RSS ログ間隔と任意の tracemalloc を設定 |
-| `health_check_config.yaml` | PLANA / ARONA の HTTP `/health`（待受・ポート・公開 URL） |
+| `health_check_config.yaml` | PLANA / ARONA / MALKUTH の HTTP `/health`（待受・ポート・公開 URL） |
 | `commands_i18n_config.default.yaml` | スラッシュコマンド説明の多言語カタログ（コピーせず直接読み込み） |
 
 ### ヘルスチェック（UptimeRobot）
 
-PLANA と ARONA は同一プロセスで動きます。各 Bot が独立した HTTP `/health` を持ち、**プロセス生存ではなく Discord Gateway 接続を含む稼働**を返します。設定は `configs/health_check_config.yaml` です。
+PLANA と ARONA と MALKUTH は同一プロセスで動きます。各 Bot が独立した HTTP `/health` を持ち、**プロセス生存ではなく Discord Gateway 接続を含む稼働**を返します。設定は `configs/health_check_config.yaml` です。
 
 | 項目 | 仕様 |
 |------|------|
@@ -266,7 +270,7 @@ PLANA と ARONA は同一プロセスで動きます。各 Bot が独立した H
 | 正常 | HTTP 200 `{"status":"ok","service":"PLANA"}` |
 | 異常 | HTTP 503 `{"status":"down","service":"PLANA"}` |
 | 既定 bind | `0.0.0.0` |
-| 既定ポート | PLANA `8080` / ARONA `8081` |
+| 既定ポート | PLANA `8080` / ARONA `8081` / MALKUTH `8082` |
 
 正常（200）になる条件: 初期化完了、`is_ready()`、未 close、Gateway 接続中、イベントループ応答可能。起動直後の READY 前、Gateway 再接続中、切断中は 503 です。プロセス終了後は HTTP 自体が止まり、外部監視は接続失敗として検知します。
 
@@ -282,10 +286,13 @@ health_check:
   arona:
     port: 8081
     public_url: ''
+  malkuth:
+    port: 8082
+    public_url: ''
 ```
 
 - `health_check.enabled: false` で HTTP サーバを起動しません
-- ポートは `health_check.plana.port` / `health_check.arona.port` で分けます
+- ポートは `health_check.plana.port` / `health_check.arona.port` / `health_check.malkuth.port` で分けます
 - 応答にトークン・例外・ホスト情報は含めません
 - 毎回の HTTP リクエストはログしません。Gateway 接続/切断/再接続、ヘルス変化、HTTP 起動/停止/起動失敗を記録します
 - 初回 READY 時に監視 URL をログへ出します。PLANA の Discord ログチャンネル設定があれば、そこにも起動通知として届きます
@@ -296,6 +303,7 @@ UptimeRobot 登録例（監視間隔 5 分、HTTP 200 以外を異常、異常�
 
 - PLANA: `http://YOUR_PUBLIC_HOST:8080/health`
 - ARONA: `http://YOUR_PUBLIC_HOST:8081/health`
+- MALKUTH: `http://YOUR_PUBLIC_HOST:8082/health`
 
 外部公開にはファイアウォール / ルーターのポート開放、またはリバースプロキシが必要です。可能なら HTTPS 経由にしてください。Host GUI API（`127.0.0.1`）とは別系統です。
 
@@ -365,6 +373,8 @@ bots:
     token: YOUR_PLANA_BOT_TOKEN
   arona:
     token: YOUR_ARONA_BOT_TOKEN
+  malkuth:
+    token: YOUR_MALKUTH_BOT_TOKEN
 ```
 
 #### LLM 設定例（`llm_config.yaml`）
@@ -416,6 +426,8 @@ tts:
   bert_dtype: fp16
   # null=常駐 / 0=毎回終了 / 正の数=その秒数アイドルでワーカー終了
   model_idle_unload_seconds: null
+  # true=起動時にモデルを VRAM へ載せる / false=最初の読み上げまで遅延
+  preload_on_startup: true
 ```
 
 #### 音楽（`music_config.yaml`）
@@ -479,12 +491,21 @@ Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル
 | コマンド | 説明 |
 |---------|------|
 | `/say <テキスト>` | 読み上げ |
-| `/tts join` | VC 参加＋実行チャンネルの読み上げを退出まで有効化（音楽再生中は同じミキサー）。連携済みなら Twitch コメント読み上げも開始 |
-| `/tts_setting` | Discord ユーザーと Twitch チャンネルを連携 |
-| `/tts autojoin` `/tts stop` `/tts leave` `/tts status` `/tts skip` | Twitch 読み上げの自動参加・停止・状態・スキップ |
+| `/tts join` | VC 参加＋実行チャンネルの読み上げを退出まで有効化（音楽再生中は同じミキサー）。Twitch 読み上げは MALKUTH |
+| `/tts leave` | チャンネル読み上げを止めて VC 退出 |
 | `/speech enable` `/speech disable` | チャンネル読み上げの有効／無効 |
 | `/tts volume` | TTS 音量 |
-| `/tts-help` | TTS ヘルプ |
+| `/dictionary` | 読み上げ辞書 |
+
+### Twitch コメント読み上げ（MALKUTH）
+
+| コマンド | 説明 |
+|---------|------|
+| `/tts_setting` | Discord ユーザーと Twitch チャンネルを連携 |
+| `/tts join` | VC 参加。連携済みなら Twitch 読み上げ開始 |
+| `/tts autojoin` `/tts stop` `/tts leave` `/tts status` `/tts skip` | 自動参加・停止・状態・スキップ |
+| `/tts volume` | TTS 音量 |
+| `/dictionary` | 読み上げ辞書 |
 
 ### ゲーム統計（PLANA）
 
@@ -525,7 +546,7 @@ Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル
 | `/help` | ヘルプ（Components V2・user→guild→app→en 初期言語・🇯🇵/🇺🇸 切替・ページング） |
 | `/language user` | 自分の UI 言語を上書き（`ja` / `en` / `auto`・永続） |
 | `/language guild` | サーバー全体の UI 言語を上書き（`ja` / `en` / `auto`・サーバー管理・永続） |
-| `/invite` | PLANA / ARONA 招待（Components V2・user→guild→app→en） |
+| `/invite` | PLANA / ARONA / MALKUTH 招待（Components V2・user→guild→app→en） |
 | `/updates` | GitHub コミット履歴（Components V2・全件取得・5件ページング・先頭/前/次/末尾） |
 | `/download_video` `/download_audio` | メディアダウンロード（Components V2・Tunnel 一時共有・約 10 分で失効） |
 | `/ping` `/serverinfo` `/userinfo` `/avatar` | 情報系（`/ping` は Gateway + Voice WebSocket） |
@@ -550,7 +571,7 @@ Now Playing パネル（Components V2）: 曲名（##）直下にチャンネル
 ### 音楽
 
 キュー最大 10,000 曲、ループ（OFF/ONE/ALL）、音量 0–200%、キュー終了時の VC 自動退出、VC 空室時の自動退出に対応。長時間曲の途中ストリーム切断時は同一曲を位置付きで自動再開し、誤って VC 退出しない。再生中は VC ステータスを `NowPlaying - 曲名` 形式で自動更新（ユーザーが手動編集した場合は以降 Bot は書き換えない。`Set Voice Channel Status` 権限が必要。権限不足時は INFO を1回だけ出し、以降は更新をサプレッション）。
-**同一 VC 同居禁止:** PLANA と ARONA は同じボイスチャンネルに同時接続できません。既に同居している場合は ARONA のみ切断します。
+**同一 VC 同居禁止:** PLANA と ARONA は同じボイスチャンネルに同時接続できません。既に同居している場合は ARONA のみ切断します。MALKUTH は PLANA / ARONA と同じ VC に入れます。
 
 **グレースフル再起動耐性:** `/shutdown`・GUI・Ctrl+C による終了時、接続中 VC の再生位置・キューを `data/momoka.db` の `vc_playback_sessions` に保存し、起動後に再 join して再生を再開します（**yt-dlp パイプの都合で途中シークはせず曲の先頭から**。再生開始成功で行削除）。ギルド／チャンネル未キャッシュや接続タイムアウトなどの一時失敗では行を残し、復元完了フラグを立てずに再試行します。強制終了／クラッシュは対象外。LLM 応答は自動再開せず、生成中メッセージを再起動案内に差し替えたうえで再メンションを待ちます。サポート誘導 URL は `utilities_config.yaml` の `support.discord_invite_url` / `developer_user_id` 等。
 
@@ -602,13 +623,13 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 ### ヘルスチェックが 503 / 接続できない
 
 1. Bot 起動直後や Gateway 再接続中は 503 が正常動作。READY / RESUME 後に 200 へ戻るか確認する
-2. PLANA は `8080`、ARONA は `8081`。変更は `configs/health_check_config.yaml` の各 Bot の `port`
+2. PLANA は `8080`、ARONA は `8081`、MALKUTH は `8082`。変更は `configs/health_check_config.yaml` の各 Bot の `port`
 3. ログの `health check server failed to start` はポート競合などの bind 失敗。Bot 本体は継続する
 4. プロセス停止後は接続拒否になる。UptimeRobot 側は 200 以外を異常とする
 
 ### ボットが起動しない
 
-1. `configs/bots_config.yaml` の `bots.plana.token` / `bots.arona.token` を確認
+1. `configs/bots_config.yaml` の `bots.plana.token` / `bots.arona.token` / `bots.malkuth.token` を確認。既存ファイルに `bots.malkuth` が無ければ `bots_config.default.yaml` のブロックを追加する
 2. Python 3.11.x か確認
 3. 依存パッケージがインストールされているか確認
 4. ルートに旧 `config.yaml` だけ置いても読み込まれません — `configs/` を使ってください
@@ -616,7 +637,7 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 ### AIが応答しない
 
 1. `configs/llm_config.yaml` の API キーを確認
-2. Developer Portal で **Message Content Intent** が両ボット有効か確認
+2. Developer Portal で **Message Content Intent** が PLANA / ARONA で有効か確認
 3. 使用モデルが利用可能か確認
 
 
@@ -635,11 +656,12 @@ Modal認証は `configs/image_generator_config.yaml` の `modal.token_id` / `mod
 
 ### Twitch コメント読み上げが始まらない / すぐ止まる
 
-1. `/tts_setting` で Discord ユーザーと Twitch チャンネルが連携済みか確認する
+1. **MALKUTH** をサーバーへ招待し、MALKUTH 側で `/tts_setting` を実行する（PLANA ではこのコマンドは使えません）
 2. 連携ユーザーが VC に入り、対象チャンネルが配信中かを確認する（`/tts autojoin` が OFF なら自動参加しない）
 3. `/tts status` で読み上げセッションと待機件数を確認する
 4. ログに `Twitch IRC` / `Could not query Twitch live status` が出ていないか確認する。IRC は切断後に自動再接続する
 5. ボット再起動後も VC に人が残っていれば、配信中なら最大約 15 秒で再参加する
+6. `bots.malkuth.token` がプレースホルダのままだとプロセス全体が起動しません
 
 ### 画像生成ができない
 
